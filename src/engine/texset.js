@@ -12,7 +12,7 @@ export class TextureSet {
   constructor(gpu, baker) {
     this.gpu = gpu; this.baker = baker;
     this.layers = []; this.activeId = null; this.editMask = false;
-    this.size = 0; this.dirty = true; this.onChange = null;
+    this.size = 0; this.dirty = true; this.onChange = null; this.precision = 8;
     this.retro = { enabled: false, res: 512, down: 1, posterize: 0, dither: 0, ditherAmt: 0.5, palette: false, palN: 32, pal: [] };
     this.stroke = { live: false, color: new THREE.Vector3(1, 1, 1), mode: 0, maskValue: 1, layerId: null };
     const N = THREE.NearestFilter;
@@ -130,7 +130,7 @@ export class TextureSet {
     onProgress?.('Calculando oclusão (AO)…', 0.1);
     const aoRaw = await this.baker.ao(bakeSize, model.geometry, (p) => onProgress?.('Calculando oclusão (AO)…', 0.1 + p * 0.85));
     this.aoMap = this.padded(aoRaw, this.nearBake, bakeSize); aoRaw.dispose();
-    this.compA = g.rt(size, size, this.nOpts); this.compB = g.rt(size, size, this.nOpts);
+    this.compA = g.rt(size, size, { ...this.nOpts, type: g.halfType }); this.compB = g.rt(size, size, { ...this.nOpts, type: g.halfType });
     this.strokeRT = g.rt(size, size, { type: g.halfType, ...this.nOpts });
     g.fill(this.strokeRT, [0, 0, 0, 0]);
     this.makeDisplay();
@@ -176,6 +176,8 @@ export class TextureSet {
   // ---------- layers ----------
   get active() { return this.layers.find((l) => l.id === this.activeId) || null; }
 
+  get lOpts() { return { ...this.nOpts, type: this.precision === 16 ? this.gpu.halfType : THREE.UnsignedByteType }; }
+
   createLayer(type = 'paint', genType = null, opts = {}) {
     const g = this.gpu;
     const L = {
@@ -184,10 +186,10 @@ export class TextureSet {
       blend: opts.blend ?? (genType ? GENERATORS[genType].blend : 0),
       name: opts.name || (genType ? GENERATORS[genType].name : 'Camada de pintura'),
       params: genType ? { ...defaultParams(genType), ...(opts.params || {}) } : null,
-      content: g.rt(this.size, this.size, this.nOpts), mask: null, rev: 0,
+      content: g.rt(this.size, this.size, this.lOpts), mask: null, rev: 0, parent: null, adjType: opts.adjType || null,
     };
     if (type === 'paint') g.fill(L.content, [0, 0, 0, 0]);
-    else this.regenerate(L);
+    else if (!opts.noRegen) this.regenerate(L);
     if (opts.mask === 'black' || opts.mask === 'white') this.addMask(L, opts.mask === 'white' ? 1 : 0);
     return L;
   }
@@ -212,7 +214,7 @@ export class TextureSet {
   }
 
   addMask(L, value = 1) {
-    L.mask = this.gpu.rt(this.size, this.size, this.nOpts);
+    L.mask = this.gpu.rt(this.size, this.size, this.lOpts);
     this.gpu.fill(L.mask, [value, value, value, 1]);
     L.rev++; this.changed();
   }
@@ -258,7 +260,7 @@ export class TextureSet {
     const L = this.layers.find((l) => l.id === s.layerId); if (!L) return null;
     const key = s.target === 'mask' ? 'mask' : 'content';
     const src = L[key];
-    const dst = this.gpu.rt(this.size, this.size, this.nOpts);
+    const dst = this.gpu.rt(this.size, this.size, this.lOpts);
     const u = this.commitMat.uniforms;
     u.uSrc.value = src.texture; u.uStroke.value = this.strokeRT.texture; u.uSColor.value.copy(s.color); u.uSMode.value = s.mode; u.uSMaskV.value = s.maskValue;
     this.gpu.run(this.commitMat, dst, true);
@@ -355,7 +357,7 @@ export class TextureSet {
   uploadImage(img, rt, flip = true) {
     const tex = new THREE.Texture(img); tex.flipY = flip; tex.colorSpace = THREE.NoColorSpace; tex.needsUpdate = true;
     tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
-    this.gpu.copy(tex, rt); tex.dispose();
+    this.gpu.copy(tex, rt); tex.dispose(); rt._ver = (rt._ver || 0) + 1;
   }
 
   thumbnail(L, key, size = 96) {
@@ -368,7 +370,12 @@ export class TextureSet {
   pickColor(uv) {
     if (!this.result) return null;
     const x = Math.floor(uv.x * this.size), y = Math.floor(uv.y * this.size);
-    const b = this.gpu.read(this.result, Math.max(0, Math.min(this.size - 1, x)), Math.max(0, Math.min(this.size - 1, y)), 1, 1);
+    const px = Math.max(0, Math.min(this.size - 1, x)), py = Math.max(0, Math.min(this.size - 1, y));
+    if (this.result.texture.type === THREE.HalfFloatType) {
+      const b = new Uint16Array(4); this.gpu.r.readRenderTargetPixels(this.result, px, py, 1, 1, b);
+      return [0, 1, 2].map((i) => Math.max(0, Math.min(1, THREE.DataUtils.fromHalfFloat(b[i]))));
+    }
+    const b = this.gpu.read(this.result, px, py, 1, 1);
     return [b[0] / 255, b[1] / 255, b[2] / 255];
   }
 
@@ -387,9 +394,9 @@ export class TextureSet {
     const tmp = this.layers;
     await this.init(newSize, this.model, this.partsTex, onProgress);
     for (const { L, c, m } of old) {
-      L.content = this.gpu.rt(newSize, newSize, this.nOpts);
+      L.content = this.gpu.rt(newSize, newSize, this.lOpts);
       if (L.type === 'gen') this.regenerate(L); else this.resample(c, L.content);
-      if (m) { L.mask = this.gpu.rt(newSize, newSize, this.nOpts); this.resample(m, L.mask); }
+      if (m) { L.mask = this.gpu.rt(newSize, newSize, this.lOpts); this.resample(m, L.mask); }
       c.dispose(); m?.dispose();
       tmp.push(L);
     }

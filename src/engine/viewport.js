@@ -62,8 +62,8 @@ export class Viewport {
             col += pow(max(dot(n,H),0.0), 40.0)*0.06*d;
             c = pow(col, vec3(1.0/2.2));
           }
-          if(uShowSel && st.b > 0.5){ c = mix(c, vec3(1.0,0.66,0.25), 0.22); }
-          if(abs(vPart-uHover) < 0.5){ c = mix(c, vec3(1.0,0.75,0.35), 0.28); }
+          if(uShowSel && st.b > 0.5){ c = mix(c, vec3(0.37,0.9,0.85), 0.25); }
+          if(abs(vPart-uHover) < 0.5){ c = mix(c, vec3(0.5,0.95,0.9), 0.3); }
           if(uWire){ vec3 w = fwidth(vBary); vec3 a = smoothstep(vec3(0.0), w*1.2, vBary); float e = 1.0 - min(min(a.x,a.y),a.z); c = mix(c, vec3(0.0), e*0.55); }
           gl_FragColor = vec4(c, 1.0);
         }`,
@@ -116,7 +116,7 @@ export class Viewport {
       pts[o] = uv.getX(a); pts[o + 1] = uv.getY(a); pts[o + 2] = 0.002; pts[o + 3] = uv.getX(b); pts[o + 4] = uv.getY(b); pts[o + 5] = 0.002;
     }
     const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-    this.uvLines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xffb547, transparent: true, opacity: 0.22 }));
+    this.uvLines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x5ee6d9, transparent: true, opacity: 0.22 }));
     this.uvLines.visible = false;
     this.scene2D.add(this.uvLines);
     this.frame(); this.fit2D();

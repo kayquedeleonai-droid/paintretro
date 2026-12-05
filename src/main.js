@@ -13,7 +13,8 @@ import { BRUSH_PRESETS } from './engine/brushes.js';
 import { GENERATORS } from './engine/generators.js';
 import { h, icon, initTooltips, toast, modal, seg, pickFile, download, hex2rgb } from './ui/dom.js';
 import { buildUI } from './ui/panels.js';
-import { saveProject, loadProject } from './engine/project.js';
+import { saveProjectZip, loadProjectBlob, autosave, findAutosave, recoverAutosave, newUid, saveVersion, loadVersion } from './engine/project.js';
+import { listVersions, deleteVersion, persistStorage } from './engine/storage.js';
 
 const DEFAULT_BRUSH = {
   presetId: 'round-hard', alpha: 'round', size: 40, flow: 1, opacity: 1, hardness: 0.85, spacing: 0.08,
@@ -26,7 +27,7 @@ class App {
   constructor() {
     this.S = {
       tool: 'brush', color: '#c8a27a', color2: '#2b2a24', brush: { ...DEFAULT_BRUSH },
-      sym: false, restrict: false, leftTab: 'brush', name: 'Sem título', size: 2048,
+      sym: false, restrict: false, leftTab: 'brush', name: 'Sem título', size: 2048, uid: null,
     };
     this.model = null; this.unsaved = false;
     initTooltips();
@@ -46,7 +47,11 @@ class App {
     this.bindDrop();
     this.loop = this.loop.bind(this); requestAnimationFrame(this.loop);
     this.ui.refreshAll();
-    addEventListener('beforeunload', (e) => { if (this.unsaved) { e.preventDefault(); e.returnValue = ''; } });
+    addEventListener('beforeunload', (e) => { if (this._asPending || this._asBusy) { e.preventDefault(); e.returnValue = ''; } });
+    const cv = this.viewport.renderer.domElement;
+    cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.contextLost = true; this.progress('A placa de vídeo reiniciou. Restaurando…', 0.5); });
+    cv.addEventListener('webglcontextrestored', () => { sessionStorage.setItem('pr-autorecover', '1'); location.reload(); });
+    setTimeout(() => this.checkRecovery(), 300);
     if (!this.gpu.floatOK) toast('Seu navegador não suporta texturas float: alguns recursos ficam limitados.', 'err', 6000);
   }
 
@@ -75,6 +80,7 @@ class App {
       const ext = file.name.split('.').pop().toLowerCase();
       const model = await loadModelBuffer(buf, ext, file.name);
       this.S.name = file.name.replace(/\.[^.]+$/, '');
+      this.S.uid = newUid(); this.fileHandle = null;
       this.source = { buf, ext, name: file.name };
       await this.setupProject(model, size, true);
     } catch (e) { console.error(e); this.progress(null); toast(e.message || 'Erro ao abrir o modelo', 'err', 6000); }
@@ -82,6 +88,7 @@ class App {
 
   async loadDemo() {
     this.S.name = 'Demo';
+    this.S.uid = newUid(); this.fileHandle = null;
     this.source = null;
     await this.setupProject(makeDemoModel(), 2048, true);
   }
@@ -111,6 +118,7 @@ class App {
     toast(`${model.tris.toLocaleString('pt-BR')} triângulos · ${model.parts.length} peças`, 'ok');
     this.unsaved = false;
     this.ui.refreshAll();
+    if (defaultLayers) { this.unsaved = true; this.scheduleAutosave(200); }
   }
 
   updateParts() {
@@ -239,7 +247,34 @@ class App {
   pushStruct(label, undo, redo, dispose) { this.history.push({ label, undo, redo, dispose, mem: 0 }); }
   undo() { if (this.stroking) return; this.history.undo(); this.tex.changed(); this.ui.refreshProps(); }
   redo() { if (this.stroking) return; this.history.redo(); this.tex.changed(); this.ui.refreshProps(); }
-  dirtyDoc() { this.unsaved = true; }
+  dirtyDoc() { this.unsaved = true; this.ui.setSaveState('dirty'); this.scheduleAutosave(); }
+
+  // ---------------- autosave ----------------
+  scheduleAutosave(ms = 2000) {
+    clearTimeout(this._asTimer); this._asPending = true;
+    this._asTimer = setTimeout(() => this.runAutosave(), ms);
+  }
+  async runAutosave() {
+    if (!this.model || !this.tex.ready || this.contextLost) return;
+    if (this.stroking || this._asBusy) { this.scheduleAutosave(1500); return; }
+    this._asBusy = true;
+    try { await autosave(this); this._asPending = false; this.ui.setSaveState(this.unsaved ? 'auto' : 'saved'); this._asErr = false; }
+    catch (e) { console.error(e); if (!this._asErr) toast('Falha no salvamento automático: ' + (e.message || e) + '. Use Ctrl+S.', 'err', 7000); this._asErr = true; }
+    this._asBusy = false;
+  }
+  async checkRecovery() {
+    persistStorage();
+    const meta = await findAutosave(); if (!meta) return;
+    const auto = sessionStorage.getItem('pr-autorecover'); sessionStorage.removeItem('pr-autorecover');
+    const doIt = async () => { try { this.progress('Recuperando projeto…', 0.1); await recoverAutosave(this, meta); this.unsaved = true; this.ui.setSaveState('auto'); toast('Projeto recuperado do salvamento automático', 'ok'); } catch (e) { console.error(e); this.progress(null); toast('Não foi possível recuperar: ' + e.message, 'err', 7000); } };
+    if (auto) return doIt();
+    const when = new Date(meta.savedAt).toLocaleString('pt-BR');
+    modal({ title: 'Recuperar trabalho?', icon: 'life-buoy', body: h('div', {}, h('div.hint', {}, 'Encontrei um salvamento automático:'), h('div', { style: { margin: '10px 0', fontWeight: 600, fontSize: '13px' } }, meta.name), h('div.hint', {}, `${meta.layers.length} camadas · ${meta.size}px · ${when}`)),
+      actions: [{ label: 'Começar do zero' }, { label: 'Recuperar', icon: 'rotate-ccw', primary: true, run: doIt }] });
+  }
+  extraState() { return { layout: this.viewport.layout, sym: this.S.sym }; }
+  restoreExtraState(x) { if (x.layout) this.setLayout(x.layout); if (x.sym != null) this.S.sym = x.sym; }
+  markSavedFromLoad() { this.unsaved = false; this.ui.setSaveState('saved'); this.history.clear(); }
 
   ensureStrokeTarget() {
     const info = this.tex.strokeTargetInfo();
@@ -451,7 +486,7 @@ class App {
       if (k === ' ') { this._space(true); e.preventDefault(); return; }
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
       if (mod && k === 'y') { e.preventDefault(); this.redo(); return; }
-      if (mod && k === 's') { e.preventDefault(); this.saveProject(); return; }
+      if (mod && k === 's') { e.preventDefault(); this.saveProject(e.shiftKey); return; }
       if (mod && k === 'e') { e.preventDefault(); this.ui.openExport(); return; }
       if (mod && k === 'o') { e.preventDefault(); this.openModelDialog(); return; }
       if (mod && e.shiftKey && k === 'n') { e.preventDefault(); this.addLayer('paint'); return; }
@@ -503,21 +538,56 @@ class App {
   }
 
   // ---------------- save / load / export ----------------
-  async saveProject() {
+  async saveProject(saveAs = false) {
     if (!this.model) return toast('Nada para salvar ainda.');
-    this.progress('Salvando projeto…', 0.3);
-    await new Promise((r) => setTimeout(r, 30));
+    if (this.stroking) return;
+    let handle = this.fileHandle;
     try {
-      const blob = saveProject(this);
-      download(blob, `${this.S.name}.paintretro`);
-      this.unsaved = false; toast('Projeto salvo', 'ok');
-    } catch (e) { console.error(e); toast('Erro ao salvar: ' + e.message, 'err'); }
+      if (window.showSaveFilePicker && (!handle || saveAs)) {
+        handle = await window.showSaveFilePicker({ suggestedName: `${this.S.name}.paintretro`, types: [{ description: 'Projeto PaintRetro', accept: { 'application/zip': ['.paintretro'] } }] });
+      }
+    } catch (e) { if (e.name === 'AbortError') return; console.warn(e); }
+    this.progress('Salvando projeto…', 0.1);
+    await new Promise((r) => setTimeout(r, 20));
+    try {
+      const blob = await saveProjectZip(this, (p) => this.progress('Salvando projeto…', 0.1 + p * 0.8));
+      if (handle) {
+        const w = await handle.createWritable(); await w.write(blob); await w.close();
+        this.fileHandle = handle; this.S.name = handle.name.replace(/\.paintretro$|\.zip$/i, '') || this.S.name;
+      } else download(blob, `${this.S.name}.paintretro`);
+      this.progress('Guardando versão…', 0.95);
+      try { await saveVersion(this, blob); } catch (e) { console.warn('version', e); }
+      this.unsaved = false; this.ui.setSaveState('saved'); this.ui.refreshAll();
+      toast(handle ? `Salvo em ${handle.name}` : 'Projeto baixado', 'ok');
+      this.runAutosave();
+    } catch (e) { console.error(e); toast('Erro ao salvar: ' + e.message, 'err', 7000); }
     this.progress(null);
   }
-  async openProjectDialog() { const f = await pickFile('.paintretro,.zip'); if (f) this.openProject(f); }
-  async openProject(f) {
-    try { this.progress('Abrindo projeto…', 0.05); await loadProject(this, f); }
-    catch (e) { console.error(e); this.progress(null); toast('Erro ao abrir projeto: ' + e.message, 'err', 6000); }
+  async openProjectDialog() {
+    if (window.showOpenFilePicker) {
+      try {
+        const [hd] = await window.showOpenFilePicker({ types: [{ description: 'Projeto PaintRetro', accept: { 'application/zip': ['.paintretro', '.zip'] } }] });
+        const f = await hd.getFile(); await this.openProject(f, hd); return;
+      } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const f = await pickFile('.paintretro,.zip'); if (f) this.openProject(f);
+  }
+  async openProject(f, handle = null) {
+    try {
+      this.progress('Abrindo projeto…', 0.05); await loadProjectBlob(this, f);
+      this.fileHandle = handle; this.ui.refreshAll(); this.scheduleAutosave(500);
+    } catch (e) { console.error(e); this.progress(null); toast('Erro ao abrir projeto: ' + e.message, 'err', 6000); }
+  }
+  async showVersions() {
+    const all = await listVersions(); const cur = all.filter((v) => v.uid === this.S.uid); const others = all.filter((v) => v.uid !== this.S.uid);
+    const row = (v) => h('div.pitem', {}, h('span.nm', {}, `${v.name} — ${new Date(v.date).toLocaleString('pt-BR')}`), h('span.ct', {}, (v.size / 1048576).toFixed(1) + ' MB'),
+      h('button.ib.sm', { tip: 'Abrir esta versão', onclick: async () => { m.close(); this.progress('Abrindo versão…', 0.1); try { await loadVersion(this, v.id); this.fileHandle = null; this.scheduleAutosave(500); toast('Versão restaurada', 'ok'); } catch (e) { this.progress(null); toast(e.message, 'err'); } } }, icon('rotate-ccw')),
+      h('button.ib.sm', { tip: 'Baixar', onclick: () => download(v.blob, `${v.name}.paintretro`) }, icon('download')),
+      h('button.ib.sm', { tip: 'Apagar', onclick: async () => { await deleteVersion(v.id); m.close(); this.showVersions(); } }, icon('trash-2')));
+    const m = modal({ title: 'Versões salvas', icon: 'history', body: h('div', {},
+      h('div.hint', { style: { marginBottom: '10px' } }, 'Cada Ctrl+S guarda uma versão aqui no navegador (até 10 por projeto).'),
+      cur.length ? h('div.plist', {}, cur.map(row)) : h('div.hint', {}, 'Nenhuma versão deste projeto ainda.'),
+      others.length ? [h('div.pal-title', {}, 'Outros projetos'), h('div.plist', {}, others.map(row))] : null) });
   }
   async exportTexture({ size, format, quality, retro, down, name }) {
     this.progress('Exportando…', 0.5);
@@ -550,6 +620,7 @@ class App {
       if (t.dirty) { t.composite(); this.viewport.needsRender = true; }
     }
     if (this.viewport.needsRender) this.viewport.render();
+    if (this.contextLost) return;
     if (this.ui.thumbsDirty && !this.stroking) { const now = performance.now(); if (!this._lt || now - this._lt > 250) { this._lt = now; this.ui.thumbsDirty = false; this.ui.refreshThumbs(); } }
   }
 }

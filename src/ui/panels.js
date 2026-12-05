@@ -4,7 +4,7 @@ import { BRUSH_PRESETS, brushPreview, registerCustomAlpha } from '../engine/brus
 import { GENERATORS, GEN_ORDER } from '../engine/generators.js';
 import { BLEND_MODES } from '../engine/glsl.js';
 
-const LOGO = `<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="6" fill="#1d1a16" stroke="#3a3024"/><rect x="6" y="13" width="3" height="5" fill="#ff7a3d"/><rect x="9" y="10" width="3" height="8" fill="#ffb547"/><rect x="12" y="7" width="3" height="11" fill="#ffd27a"/><rect x="15" y="5" width="3" height="3" fill="#fff1cf"/></svg>`;
+const LOGO = `<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="6" fill="#12191c" stroke="#24363b"/><rect x="6" y="13" width="3" height="5" fill="#1b9fbf"/><rect x="9" y="10" width="3" height="8" fill="#38c6d6"/><rect x="12" y="7" width="3" height="11" fill="#6fe8de"/><rect x="15" y="5" width="3" height="3" fill="#d4fff9"/></svg>`;
 
 export function buildUI(A) {
   const U = { thumbsDirty: true };
@@ -27,16 +27,19 @@ export function buildUI(A) {
   ]));
   const retroB = ib('gamepad-2', 'Prévia retrô (resolução/paleta da saída)', () => { A.tex.retro.enabled = !A.tex.retro.enabled; A.tex.makeDisplay(); A.tex.dirty = true; U.refreshView(); U.refreshOutput(); });
   const projName = h('div.projname');
+  const saveState = h('div.savestate');
   const top = h('header.topbar', {},
     h('div.logo', { html: LOGO + '<b>Paint<i>Retro</i></b><small>v0.1</small>' }),
     h('div.grp', {},
       ib('folder-open', 'Abrir modelo (OBJ, FBX, GLB)|Ctrl+O', () => A.openModelDialog()),
       ib('file-box', 'Abrir projeto .paintretro', () => A.openProjectDialog()),
-      ib('save', 'Salvar projeto|Ctrl+S', () => A.saveProject())),
+      ib('save', 'Salvar projeto|Ctrl+S', () => A.saveProject()),
+      ib('save-all', 'Salvar como…|Ctrl+Shift+S', () => A.saveProject(true)),
+      ib('history', 'Versões salvas', () => A.showVersions())),
     h('div.grp', {}, undoB, redoB),
     layoutSeg,
     h('div.grp', {}, litB, wireB, pixB, mapB, retroB),
-    h('div.spacer'), projName,
+    h('div.spacer'), saveState, projName,
     ib('keyboard', 'Atalhos', () => showKeys()),
     h('button.btn.primary', { onclick: () => U.openExport(), tip: 'Exportar textura|Ctrl+E' }, icon('download'), 'Exportar'));
 
@@ -356,6 +359,13 @@ export function buildUI(A) {
     pbar: h('div.pbar', {}, h('div')),
   };
   const statusEl = h('footer.status', {}, status.model, status.tris, status.parts, status.size, status.hover, status.tool, h('span', {}, icon('pen-tool'), status.pbar));
+  U.setSaveState = (st) => {
+    saveState.innerHTML = ''; saveState.className = 'savestate ' + st;
+    const t = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const map = { dirty: ['circle-dot', 'Alterações não salvas'], auto: ['hard-drive', 'Auto-salvo ' + t], saved: ['circle-check', 'Salvo ' + t] };
+    const [ic, txt] = map[st] || map.saved; saveState.append(icon(ic), txt);
+    saveState.dataset.tip = st === 'auto' ? 'Seguro no navegador. Ctrl+S grava o arquivo no disco.' : st === 'dirty' ? 'Salvando automaticamente em instantes…' : 'Arquivo salvo no disco';
+  };
   U.setPressure = (p) => { status.pbar.firstChild.style.width = p == null ? '0%' : Math.round(p * 100) + '%'; };
 
   // ================= ASSEMBLE =================
