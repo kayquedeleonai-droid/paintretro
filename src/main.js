@@ -1,0 +1,557 @@
+import '@fontsource-variable/inter';
+import '@fontsource/jetbrains-mono/400.css';
+import './style.css';
+import * as THREE from 'three';
+import { GPU } from './engine/gpu.js';
+import { Baker } from './engine/bake.js';
+import { TextureSet } from './engine/texset.js';
+import { Painter } from './engine/painter.js';
+import { History, pixelEntry } from './engine/history.js';
+import { Viewport } from './engine/viewport.js';
+import { loadModelBuffer, makeDemoModel } from './engine/model.js';
+import { BRUSH_PRESETS } from './engine/brushes.js';
+import { GENERATORS } from './engine/generators.js';
+import { h, icon, initTooltips, toast, modal, seg, pickFile, download, hex2rgb } from './ui/dom.js';
+import { buildUI } from './ui/panels.js';
+import { saveProject, loadProject } from './engine/project.js';
+
+const DEFAULT_BRUSH = {
+  presetId: 'round-hard', alpha: 'round', size: 40, flow: 1, opacity: 1, hardness: 0.85, spacing: 0.08,
+  angle: 0, angleMode: 0, angleJitter: 0, sizeJitter: 0, scatter: 0, flowJitter: 0, roundness: 1,
+  pressureSize: true, pressureFlow: false, pressureOpacity: false, minSize: 0.15, curve: 1,
+  smoothing: 0.25, grain: 0, grainScale: 24, pixel: false, angleFade: 0.15,
+};
+
+class App {
+  constructor() {
+    this.S = {
+      tool: 'brush', color: '#c8a27a', color2: '#2b2a24', brush: { ...DEFAULT_BRUSH },
+      sym: false, restrict: false, leftTab: 'brush', name: 'Sem título', size: 2048,
+    };
+    this.model = null; this.unsaved = false;
+    initTooltips();
+    this.ui = buildUI(this);
+    this.viewport = new Viewport(this.ui.viewEl);
+    this.gpu = new GPU(this.viewport.renderer);
+    this.baker = new Baker(this.gpu);
+    this.tex = new TextureSet(this.gpu, this.baker);
+    this.painter = new Painter(this.gpu);
+    this.history = new History(() => this.ui.refreshHistory());
+    this.tex.onChange = () => { this.ui.refreshLayers(); };
+    this.tex.onDisplayChanged = (t) => this.viewport.setMaps(t, this.tex.aoMap?.texture, this.tex.edgeMap?.texture);
+    this.partsTex = null;
+    this.applyPreset('round-hard');
+    this.bindInput();
+    this.bindKeys();
+    this.bindDrop();
+    this.loop = this.loop.bind(this); requestAnimationFrame(this.loop);
+    this.ui.refreshAll();
+    addEventListener('beforeunload', (e) => { if (this.unsaved) { e.preventDefault(); e.returnValue = ''; } });
+    if (!this.gpu.floatOK) toast('Seu navegador não suporta texturas float: alguns recursos ficam limitados.', 'err', 6000);
+  }
+
+  // ---------------- project / model ----------------
+  async openModelDialog() {
+    const f = await pickFile('.obj,.fbx,.glb,.gltf'); if (f) this.askNewProject(f);
+  }
+
+  askNewProject(file) {
+    let size = this.S.size;
+    const sizes = [[512, 512], [1024, 1024], [2048, 2048], [4096, 4096]].map(([v]) => [v >= 1024 ? `${v / 1024}K` : `${v}`, v]);
+    modal({
+      title: 'Novo projeto', icon: 'box',
+      body: h('div', {},
+        h('div.field', {}, h('label', {}, 'Modelo'), h('div', { style: { color: 'var(--tx0)', fontWeight: 600 } }, file.name)),
+        h('div.field', {}, h('label', {}, 'Resolução da textura'), seg(sizes, size, (v) => { size = v; })),
+        h('div.hint', {}, 'Você pode exportar em tamanho menor depois (ex.: pintar em 2K e exportar 512 pixelado). 4K usa bastante memória de vídeo.')),
+      actions: [{ label: 'Cancelar' }, { label: 'Criar projeto', icon: 'check', primary: true, run: () => this.loadModel(file, size) }],
+    });
+  }
+
+  async loadModel(file, size) {
+    try {
+      this.progress('Lendo modelo…', 0.02);
+      const buf = await file.arrayBuffer();
+      const ext = file.name.split('.').pop().toLowerCase();
+      const model = await loadModelBuffer(buf, ext, file.name);
+      this.S.name = file.name.replace(/\.[^.]+$/, '');
+      this.source = { buf, ext, name: file.name };
+      await this.setupProject(model, size, true);
+    } catch (e) { console.error(e); this.progress(null); toast(e.message || 'Erro ao abrir o modelo', 'err', 6000); }
+  }
+
+  async loadDemo() {
+    this.S.name = 'Demo';
+    this.source = null;
+    await this.setupProject(makeDemoModel(), 2048, true);
+  }
+
+  async setupProject(model, size, defaultLayers) {
+    this.progress('Preparando…', 0.03);
+    await new Promise((r) => setTimeout(r, 30));
+    this.history.clear();
+    this.model = model; this.S.size = size;
+    const n = model.parts.length; const rows = Math.ceil(n / 256);
+    this.partsTex?.dispose();
+    this.partsTex = new THREE.DataTexture(new Uint8Array(256 * rows * 4), 256, rows, THREE.RGBAFormat);
+    this.partsTex.magFilter = this.partsTex.minFilter = THREE.NearestFilter;
+    this.gpu.setUVMesh(model.geometry);
+    this.updateParts();
+    this.viewport.setModel(model, this.partsTex);
+    await this.tex.init(size, model, this.partsTex, (t, p) => this.progress(t, p));
+    this.viewport.setMaps(this.tex.display.texture, this.tex.aoMap.texture, this.tex.edgeMap.texture);
+    if (defaultLayers) {
+      const base = this.tex.createLayer('gen', 'fill', { name: 'Base', params: { color: '#8b8475' } }); this.tex.insertLayer(base);
+      const light = this.tex.createLayer('gen', 'light'); this.tex.insertLayer(light);
+      const ed = this.tex.createLayer('gen', 'edges', { opacity: 0.55 }); this.tex.insertLayer(ed);
+      const paint = this.tex.createLayer('paint', null, { name: 'Pintura' }); this.tex.insertLayer(paint);
+    }
+    this.progress(null);
+    if (model.uvOutOfRange) toast('Alguns UVs estão fora de 0–1. Essas partes podem não pintar corretamente.', 'err', 7000);
+    toast(`${model.tris.toLocaleString('pt-BR')} triângulos · ${model.parts.length} peças`, 'ok');
+    this.unsaved = false;
+    this.ui.refreshAll();
+  }
+
+  updateParts() {
+    if (!this.model) return;
+    const d = this.partsTex.image.data;
+    this.model.parts.forEach((p, i) => { d[i * 4] = p.visible ? 255 : 0; d[i * 4 + 1] = p.selected ? 255 : 0; d[i * 4 + 2] = p.selected ? 255 : 0; d[i * 4 + 3] = 255; });
+    this.partsTex.needsUpdate = true;
+    this.viewport.depthDirty = true; this.viewport.needsRender = true;
+    this.viewport.displayMat.uniforms.uShowSel.value = this.S.tool === 'select' || (this.S.restrict && this.anySelected());
+  }
+  anySelected() { return this.model?.parts.some((p) => p.selected); }
+
+  // ---------------- parts ----------------
+  selectPart(id, additive) {
+    const ps = this.model.parts;
+    if (id === null) { ps.forEach((p) => { p.selected = false; }); }
+    else if (additive) ps[id].selected = !ps[id].selected;
+    else { const was = ps[id].selected && ps.filter((p) => p.selected).length === 1; ps.forEach((p) => { p.selected = false; }); ps[id].selected = !was; }
+    this.updateParts(); this.ui.refreshParts();
+  }
+  isolateSelected() {
+    const ps = this.model.parts; if (!ps.some((p) => p.selected)) { toast('Selecione uma ou mais peças primeiro (ferramenta Selecionar peça, Q).'); return; }
+    ps.forEach((p) => { p.visible = p.selected; }); this.updateParts(); this.ui.refreshParts();
+  }
+  hideSelected() { this.model.parts.forEach((p) => { if (p.selected) { p.visible = false; p.selected = false; } }); this.updateParts(); this.ui.refreshParts(); }
+  showAll() { this.model.parts.forEach((p) => { p.visible = true; }); this.updateParts(); this.ui.refreshParts(); }
+  invertSelection() { this.model.parts.forEach((p) => { if (p.visible) p.selected = !p.selected; }); this.updateParts(); this.ui.refreshParts(); }
+  frameSelection() {
+    if (!this.model) return;
+    const sel = this.model.parts.filter((p) => p.selected).map((p) => p.id);
+    if (!sel.length) { this.viewport.frame(); return; }
+    const set = new Set(sel); const pos = this.model.geometry.attributes.position; const pid = this.model.geometry.attributes.partId;
+    const box = new THREE.Box3(); const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) if (set.has(pid.getX(i))) box.expandByPoint(v.fromBufferAttribute(pos, i));
+    this.viewport.frame(box);
+  }
+
+  // ---------------- tools / brush ----------------
+  setTool(t) {
+    this.S.tool = t; this.updateParts(); this.ui.refreshTools(); this.updateCursorStyle();
+  }
+  applyPreset(id) {
+    const p = BRUSH_PRESETS.find((b) => b.id === id); if (!p) return;
+    const keep = { size: this.S.brush.size, opacity: this.S.brush.opacity, curve: this.S.brush.curve, smoothing: this.S.brush.smoothing, minSize: this.S.brush.minSize };
+    this.S.brush = { ...DEFAULT_BRUSH, ...keep, ...p, presetId: id };
+    delete this.S.brush.id; delete this.S.brush.name;
+    this.painter.setBrush(this.S.brush);
+    this.ui?.refreshBrush();
+  }
+  brushChanged() { this.painter.setBrush(this.S.brush); }
+  setColor(hex, which = 1) { if (which === 1) this.S.color = hex; else this.S.color2 = hex; this.ui.refreshSwatches(); }
+  swapColors() { [this.S.color, this.S.color2] = [this.S.color2, this.S.color]; this.ui.refreshSwatches(); this.ui.colorPicker?.set(this.S.color); }
+
+  // ---------------- layers ----------------
+  addLayer(type, genType, opts = {}) {
+    if (!this.model) return toast('Abra um modelo primeiro.');
+    const L = this.tex.createLayer(type, genType, opts);
+    const idx = this.tex.insertLayer(L);
+    this.pushStruct('Nova camada', () => { this.tex.removeLayer(L); }, () => { this.tex.insertLayer(L, idx); }, () => { if (!this.tex.layers.includes(L)) { L.content.dispose(); L.mask?.dispose(); } });
+    this.dirtyDoc();
+    return L;
+  }
+  deleteLayer(L = this.tex.active) {
+    if (!L) return;
+    const idx = this.tex.removeLayer(L);
+    this.pushStruct('Apagar camada', () => { this.tex.insertLayer(L, idx); }, () => { this.tex.removeLayer(L); }, () => { if (!this.tex.layers.includes(L)) { L.content.dispose(); L.mask?.dispose(); } });
+    this.dirtyDoc();
+  }
+  duplicateLayer(L = this.tex.active) {
+    if (!L) return;
+    const C = this.tex.createLayer(L.type, L.genType, { name: L.name + ' cópia', params: L.params ? { ...L.params } : undefined, opacity: L.opacity, blend: L.blend });
+    if (L.type === 'paint') this.gpu.copy(L.content, C.content);
+    if (L.mask) { this.tex.addMask(C, 1); this.gpu.copy(L.mask, C.mask); }
+    const idx = this.tex.layers.indexOf(L) + 1; this.tex.insertLayer(C, idx);
+    this.pushStruct('Duplicar camada', () => this.tex.removeLayer(C), () => this.tex.insertLayer(C, idx), () => { if (!this.tex.layers.includes(C)) { C.content.dispose(); C.mask?.dispose(); } });
+    this.dirtyDoc();
+  }
+  moveLayer(L, newIndex) {
+    const from = this.tex.layers.indexOf(L); if (from < 0 || from === newIndex) return;
+    const apply = (a, b) => { this.tex.layers.splice(a, 1); this.tex.layers.splice(b, 0, L); this.tex.changed(); };
+    apply(from, newIndex);
+    this.pushStruct('Mover camada', () => apply(newIndex, from), () => apply(from, newIndex));
+    this.dirtyDoc();
+  }
+  addMask(value, L = this.tex.active) {
+    if (!L) return; if (L.mask) return toast('A camada já tem máscara.');
+    this.tex.addMask(L, value); this.tex.editMask = true;
+    const m = L.mask;
+    this.pushStruct('Adicionar máscara', () => { L.mask = null; this.tex.editMask = false; L.rev++; this.tex.changed(); }, () => { L.mask = m; L.rev++; this.tex.changed(); }, () => { if (L.mask !== m) m.dispose(); });
+    this.tex.changed(); this.dirtyDoc();
+  }
+  removeMask(L = this.tex.active) {
+    if (!L?.mask) return; const m = L.mask; L.mask = null; this.tex.editMask = false; L.rev++; this.tex.changed();
+    this.pushStruct('Remover máscara', () => { L.mask = m; L.rev++; this.tex.changed(); }, () => { L.mask = null; L.rev++; this.tex.changed(); }, () => { if (L.mask !== m) m.dispose(); });
+    this.dirtyDoc();
+  }
+  setLayerProp(L, key, value, before) {
+    L[key] = value; this.tex.changed();
+    if (before !== undefined && before !== value) this.pushStruct('Propriedade', () => { L[key] = before; this.tex.changed(); }, () => { L[key] = value; this.tex.changed(); });
+    this.dirtyDoc();
+  }
+  setParam(L, key, value, commitBefore) {
+    L.params[key] = value; this.tex.regenerate(L);
+    if (commitBefore !== undefined && commitBefore !== value) {
+      this.pushStruct('Parâmetro', () => { L.params[key] = commitBefore; this.tex.regenerate(L); this.ui.refreshProps(); }, () => { L.params[key] = value; this.tex.regenerate(L); this.ui.refreshProps(); });
+    }
+    this.dirtyDoc();
+  }
+  // Fill whole layer/mask (or the selected parts) with the current color through the stroke path (undoable)
+  fillLayer(onlySelection, erase = false) {
+    const info = this.ensureStrokeTarget(); if (!info) return;
+    this.tex.beginLiveStroke(new THREE.Vector3(...hex2rgb(this.S.color)), erase);
+    if (onlySelection && this.anySelected()) this.tex.fillParts(0, 1);
+    else this.gpu.fill(this.tex.strokeRT, [1, 1, 1, 1]);
+    this.commitStroke(erase ? 'Limpar' : 'Preencher');
+  }
+  async importImageLayer() {
+    if (!this.model) return toast('Abra um modelo primeiro.');
+    const f = await pickFile('image/*'); if (!f) return;
+    const img = new Image(); img.src = URL.createObjectURL(f); await img.decode();
+    const L = this.addLayer('paint', null, { name: f.name.replace(/\.[^.]+$/, '') });
+    this.tex.uploadImage(img, L.content, true); L.rev++; this.tex.changed();
+    URL.revokeObjectURL(img.src);
+  }
+
+  pushStruct(label, undo, redo, dispose) { this.history.push({ label, undo, redo, dispose, mem: 0 }); }
+  undo() { if (this.stroking) return; this.history.undo(); this.tex.changed(); this.ui.refreshProps(); }
+  redo() { if (this.stroking) return; this.history.redo(); this.tex.changed(); this.ui.refreshProps(); }
+  dirtyDoc() { this.unsaved = true; }
+
+  ensureStrokeTarget() {
+    const info = this.tex.strokeTargetInfo();
+    if (!info) { toast('Crie uma camada para pintar.'); return null; }
+    if (info.target === 'needmask') {
+      this.addMask(0, info.L);
+      toast('Máscara preta criada no gerador: pinte para revelar, borracha para esconder.');
+    }
+    return this.tex.strokeTargetInfo();
+  }
+
+  commitStroke(label) {
+    const r = this.tex.commitStroke(); if (!r) return;
+    this.history.push(pixelEntry(label, r.layer, r.key, r.rt, () => { this.tex.dirty = true; this.ui.thumbsDirty = true; }));
+    this.ui.thumbsDirty = true; this.dirtyDoc();
+  }
+
+  // ---------------- input ----------------
+  strokeCtx(region) {
+    const vp = this.viewport;
+    if (region.kind === '3d') {
+      if (vp.depthDirty) vp.renderDepth();
+      return { mode: '3d', camera: vp.camera, w: region.r.w, h: region.r.h, depthTex: vp.depthRT.depthTexture, sym: this.S.sym, restrict: this.S.restrict && this.anySelected() };
+    }
+    return { mode: '2d', w: region.r.w, h: region.r.h, view2D: vp.view2DTransform(), sym: this.S.sym, restrict: this.S.restrict && this.anySelected() };
+  }
+
+  pressure(e) {
+    if (e.pointerType !== 'pen') return 1;
+    const p = Math.max(0.001, e.pressure || 0);
+    return Math.pow(p, this.S.brush.curve || 1);
+  }
+
+  bindInput() {
+    const el = this.ui.viewEl; const vp = this.viewport;
+    let nav = null; let spaceDown = false;
+    this._space = (v) => { spaceDown = v; };
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    el.addEventListener('pointerdown', (e) => {
+      if (!this.model) return;
+      const reg = vp.regionAt(e.clientX, e.clientY); if (!reg) return;
+      el.setPointerCapture(e.pointerId);
+      const b = e.button;
+      const navMode = (() => {
+        if (b === 1) return reg.kind === '3d' ? 'pan' : 'pan2d';
+        if ((e.ctrlKey || e.metaKey) && (b === 0 || b === 2) && (this.S.tool === 'brush' || this.S.tool === 'eraser')) return 'size';
+        if (b === 2 && e.shiftKey && reg.kind === '3d') return 'light';
+        if (b === 2 && e.altKey) return reg.kind === '3d' ? 'zoom' : 'zoom2d';
+        if (b === 2) return reg.kind === '3d' ? 'orbit' : 'pan2d';
+        if (b === 0 && (e.altKey || spaceDown)) return reg.kind === '3d' ? (e.shiftKey ? 'pan' : 'orbit') : 'pan2d';
+        return null;
+      })();
+      if (navMode) { nav = { mode: navMode, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, reg, alt: e.altKey && b === 0, size0: this.S.brush.size, hard0: this.S.brush.hardness, flow0: this.S.brush.flow }; return; }
+      if (b !== 0 && !(e.pointerType === 'pen' && b === 5)) return;
+      const tool = (e.pointerType === 'pen' && b === 5) ? 'eraser' : this.S.tool;
+      this.toolDown(tool, reg, e);
+    });
+    el.addEventListener('pointermove', (e) => {
+      this.ui.setPressure(e.pointerType === 'pen' ? e.pressure : null);
+      const reg = vp.regionAt(e.clientX, e.clientY);
+      this.moveCursor(e, reg);
+      if (nav) {
+        const dx = e.clientX - nav.x, dy = e.clientY - nav.y; nav.x = e.clientX; nav.y = e.clientY;
+        if (nav.mode === 'orbit') vp.orbitBy(dx, dy);
+        else if (nav.mode === 'pan') vp.panBy(dx, dy);
+        else if (nav.mode === 'zoom') vp.zoomBy(Math.exp(dy * 0.01));
+        else if (nav.mode === 'light') vp.rotateLight(dx, dy);
+        else if (nav.mode === 'pan2d') vp.pan2D(dx, dy);
+        else if (nav.mode === 'zoom2d') vp.zoom2D(Math.exp(-dy * 0.01), nav.reg.x, nav.reg.gy);
+        else if (nav.mode === 'size') {
+          const tx = e.clientX - nav.sx, ty = e.clientY - nav.sy;
+          this.S.brush.size = Math.max(1, Math.min(1200, nav.size0 * Math.exp(tx * 0.008)));
+          if (this.S.brush.alpha === 'round') this.S.brush.hardness = Math.max(0, Math.min(1, nav.hard0 - ty * 0.004));
+          this.ui.refreshBrushValues(); this.placeCursor(nav.sx, nav.sy, true);
+        }
+        return;
+      }
+      if (this.stroking && this.stroke) {
+        const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+        const r = this.stroke.reg.r; const rect = vp.renderer.domElement.getBoundingClientRect();
+        for (const ce of (evs.length ? evs : [e])) {
+          const x = ce.clientX - rect.left - r.x, y = ce.clientY - rect.top;
+          this.painter.move({ x, y: r.h - y, p: this.pressure(ce) });
+        }
+        this.stroke.moved = true;
+      } else if ((this.S.tool === 'select' || this.S.tool === 'fill') && reg?.kind === '3d') {
+        this.hoverPick(reg);
+      }
+    });
+    const up = (e) => {
+      if (nav) {
+        if (nav.alt && Math.hypot(e.clientX - nav.sx, e.clientY - nav.sy) < 4 && (this.S.tool === 'brush' || this.S.tool === 'eraser')) this.pickColorAt(nav.reg);
+        nav = null; return;
+      }
+      if (this.stroking) this.endStroke();
+    };
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    el.addEventListener('pointerleave', () => { this.ui.cursor.style.display = 'none'; this.ui.cursorIn.style.display = 'none'; });
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault(); if (!this.model) return;
+      const reg = vp.regionAt(e.clientX, e.clientY); if (!reg) return;
+      if (reg.kind === '3d') vp.zoomBy(Math.exp(e.deltaY * 0.0012));
+      else vp.zoom2D(Math.exp(-e.deltaY * 0.0015), reg.x, reg.gy);
+    }, { passive: false });
+    el.addEventListener('dblclick', (e) => {
+      if (this.S.tool !== 'select' || !this.model) return;
+      const reg = vp.regionAt(e.clientX, e.clientY); if (reg?.kind !== '3d') return;
+      const hit = vp.pick(reg.x, reg.y); if (!hit) return;
+      this.model.parts.forEach((p) => { p.selected = p.id === hit.part; }); this.isolateSelected();
+    });
+  }
+
+  toolDown(tool, reg, e) {
+    const vp = this.viewport;
+    if (tool === 'brush' || tool === 'eraser') {
+      const info = this.ensureStrokeTarget(); if (!info) return;
+      const erase = tool === 'eraser';
+      this.tex.beginLiveStroke(new THREE.Vector3(...hex2rgb(this.S.color)), erase);
+      this.painter.setBrush(this.S.brush);
+      const pt = { x: reg.x, y: reg.gy, p: this.pressure(e) };
+      this.stroke = { reg, erase, moved: false };
+      this.stroking = true;
+      this.painter.begin(this.strokeCtx(reg), pt);
+      if (e.shiftKey && this.lastStrokeEnd && this.lastStrokeEnd.kind === reg.kind) {
+        // straight line from the last stroke end
+        const a = this.lastStrokeEnd; this.painter.last = { x: a.x, y: a.y, p: pt.p }; this.painter.smooth = { ...this.painter.last };
+        const sm = this.S.brush.smoothing; this.S.brush.smoothing = 0; this.painter.move(pt); this.S.brush.smoothing = sm;
+      }
+    } else if (tool === 'fill') {
+      if (reg.kind === '3d') {
+        const hit = vp.pick(reg.x, reg.y);
+        if (!hit && !e.shiftKey) return;
+        const info = this.ensureStrokeTarget(); if (!info) return;
+        this.tex.beginLiveStroke(new THREE.Vector3(...hex2rgb(this.S.color)), false);
+        if (e.shiftKey && this.anySelected()) this.tex.fillParts(0, 1); else this.tex.fillParts(hit.part, 0);
+        this.commitStroke('Preencher peça');
+      } else {
+        if (!this.anySelected()) return toast('No 2D, o balde preenche as peças selecionadas. Selecione com Q no 3D.');
+        this.fillLayer(true);
+      }
+    } else if (tool === 'picker') {
+      this.pickColorAt(reg);
+    } else if (tool === 'select') {
+      if (reg.kind !== '3d') return;
+      const hit = vp.pick(reg.x, reg.y);
+      this.selectPart(hit ? hit.part : null, e.shiftKey || e.ctrlKey);
+    }
+  }
+
+  pickColorAt(reg) {
+    let uv = null;
+    if (reg.kind === '3d') { const hit = this.viewport.pick(reg.x, reg.y); uv = hit?.uv; }
+    else uv = this.viewport.screenToUV(reg.x, reg.gy);
+    if (!uv) return;
+    const c = this.tex.pickColor(uv); if (!c) return;
+    const hex = '#' + c.map((x) => Math.round(x * 255).toString(16).padStart(2, '0')).join('');
+    this.setColor(hex); this.ui.colorPicker?.set(hex, false); this.ui.colorPicker?.pushRecent(hex);
+  }
+
+  endStroke() {
+    this.stroking = false; this.painter.end();
+    // flush pending dabs before committing
+    if (this.painter.pending) this.painter.flush(this.tex.strokeRT, this.partsTex);
+    const reg = this.stroke.reg;
+    this.lastStrokeEnd = { kind: reg.kind, x: this.painter.last.x, y: this.painter.last.y };
+    this.commitStroke(this.stroke.erase ? 'Borracha' : 'Pincelada');
+    this.stroke = null;
+  }
+
+  hoverPick(reg) {
+    if (this._hoverQueued) { this._hoverReg = reg; return; }
+    this._hoverQueued = true; this._hoverReg = reg;
+    requestAnimationFrame(() => {
+      this._hoverQueued = false;
+      const hit = this.viewport.pick(this._hoverReg.x, this._hoverReg.y);
+      const id = hit ? hit.part : -1;
+      const u = this.viewport.displayMat.uniforms.uHover;
+      if (u.value !== id) { u.value = id; this.viewport.needsRender = true; this.ui.setHoverPart(hit ? this.model.parts[id] : null); }
+    });
+  }
+
+  moveCursor(e, reg) {
+    const showBrush = reg && (this.S.tool === 'brush' || this.S.tool === 'eraser');
+    if (!showBrush) { this.ui.cursor.style.display = 'none'; this.ui.cursorIn.style.display = 'none'; if (this.S.tool !== 'select' && this.S.tool !== 'fill') this.viewport.displayMat.uniforms.uHover.value = -1; return; }
+    this.placeCursor(e.clientX, e.clientY);
+  }
+  placeCursor(cx, cy, force) {
+    const rect = this.ui.viewEl.getBoundingClientRect();
+    const d = this.S.brush.size; const c = this.ui.cursor;
+    c.style.display = 'block'; c.style.width = c.style.height = d + 'px';
+    c.style.left = (cx - rect.left) + 'px'; c.style.top = (cy - rect.top) + 'px';
+    c.style.borderRadius = this.S.brush.alpha === 'square' ? '2px' : '50%';
+    const ci = this.ui.cursorIn;
+    if (this.S.brush.pressureSize && this.S.brush.minSize < 0.95) {
+      const di = d * this.S.brush.minSize; ci.style.display = 'block'; ci.style.width = ci.style.height = di + 'px'; ci.style.left = c.style.left; ci.style.top = c.style.top;
+      ci.style.borderRadius = c.style.borderRadius;
+    } else ci.style.display = 'none';
+  }
+  updateCursorStyle() {
+    const t = this.S.tool;
+    this.ui.viewEl.style.cursor = t === 'picker' ? 'crosshair' : t === 'fill' ? 'cell' : t === 'select' ? 'pointer' : 'none';
+    if (t === 'brush' || t === 'eraser') this.ui.viewEl.style.cursor = 'none';
+  }
+
+  bindKeys() {
+    addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+      const k = e.key.toLowerCase(); const mod = e.ctrlKey || e.metaKey;
+      if (k === ' ') { this._space(true); e.preventDefault(); return; }
+      if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
+      if (mod && k === 'y') { e.preventDefault(); this.redo(); return; }
+      if (mod && k === 's') { e.preventDefault(); this.saveProject(); return; }
+      if (mod && k === 'e') { e.preventDefault(); this.ui.openExport(); return; }
+      if (mod && k === 'o') { e.preventDefault(); this.openModelDialog(); return; }
+      if (mod && e.shiftKey && k === 'n') { e.preventDefault(); this.addLayer('paint'); return; }
+      if (mod) return;
+      const b = this.S.brush;
+      switch (k) {
+        case 'b': this.setTool('brush'); break;
+        case 'e': this.setTool('eraser'); break;
+        case 'g': this.setTool('fill'); break;
+        case 'i': this.setTool('picker'); break;
+        case 'q': this.setTool('select'); break;
+        case 'm': this.S.sym = !this.S.sym; this.ui.refreshTools(); toast(this.S.sym ? 'Simetria X ligada' : 'Simetria desligada'); break;
+        case 'x': this.swapColors(); break;
+        case '[': if (e.shiftKey) b.hardness = Math.max(0, b.hardness - 0.1); else b.size = Math.max(1, b.size / 1.15); this.ui.refreshBrushValues(); break;
+        case ']': if (e.shiftKey) b.hardness = Math.min(1, b.hardness + 0.1); else b.size = Math.min(1200, b.size * 1.15); this.ui.refreshBrushValues(); break;
+        case '{': b.hardness = Math.max(0, b.hardness - 0.1); this.ui.refreshBrushValues(); break;
+        case '}': b.hardness = Math.min(1, b.hardness + 0.1); this.ui.refreshBrushValues(); break;
+        case 'f': this.frameSelection(); break;
+        case '1': this.setLayout('3d'); break;
+        case '2': this.setLayout('split'); break;
+        case '3': this.setLayout('2d'); break;
+        case 'l': this.viewport.mode.lit = !this.viewport.mode.lit; this.viewport.needsRender = true; this.ui.refreshView(); break;
+        case 'w': this.viewport.mode.wire = !this.viewport.mode.wire; this.viewport.needsRender = true; this.ui.refreshView(); break;
+        case 'p': this.tex.setNearestView(!this.tex.nearestView); this.ui.refreshView(); break;
+        case 'h': if (!this.model) break; if (e.altKey) this.showAll(); else if (e.shiftKey) this.isolateSelected(); else this.hideSelected(); break;
+        case 'tab': e.preventDefault(); this.ui.app.classList.toggle('zen'); this.viewport.resize(); break;
+        default: return;
+      }
+    });
+    addEventListener('keyup', (e) => { if (e.key === ' ') this._space(false); });
+  }
+
+  setLayout(l) { this.viewport.setLayout(l); if (l !== '3d') this.viewport.fit2D(); this.ui.refreshView(); }
+
+  bindDrop() {
+    const el = document.body; let depth = 0;
+    el.addEventListener('dragenter', (e) => { if (!e.dataTransfer.types.includes('Files')) return; depth++; this.ui.drop.classList.add('show'); });
+    el.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) this.ui.drop.classList.remove('show'); });
+    el.addEventListener('dragover', (e) => e.preventDefault());
+    el.addEventListener('drop', async (e) => {
+      e.preventDefault(); depth = 0; this.ui.drop.classList.remove('show');
+      const f = e.dataTransfer.files[0]; if (!f) return;
+      const ext = f.name.split('.').pop().toLowerCase();
+      if (['obj', 'fbx', 'glb', 'gltf'].includes(ext)) this.askNewProject(f);
+      else if (ext === 'paintretro' || ext === 'zip') this.openProject(f);
+      else if (f.type.startsWith('image/')) { if (!this.model) return toast('Abra um modelo antes de importar imagens.'); const img = new Image(); img.src = URL.createObjectURL(f); await img.decode(); const L = this.addLayer('paint', null, { name: f.name.replace(/\.[^.]+$/, '') }); this.tex.uploadImage(img, L.content, true); L.rev++; this.tex.changed(); }
+      else toast('Arquivo não suportado: ' + f.name, 'err');
+    });
+  }
+
+  // ---------------- save / load / export ----------------
+  async saveProject() {
+    if (!this.model) return toast('Nada para salvar ainda.');
+    this.progress('Salvando projeto…', 0.3);
+    await new Promise((r) => setTimeout(r, 30));
+    try {
+      const blob = saveProject(this);
+      download(blob, `${this.S.name}.paintretro`);
+      this.unsaved = false; toast('Projeto salvo', 'ok');
+    } catch (e) { console.error(e); toast('Erro ao salvar: ' + e.message, 'err'); }
+    this.progress(null);
+  }
+  async openProjectDialog() { const f = await pickFile('.paintretro,.zip'); if (f) this.openProject(f); }
+  async openProject(f) {
+    try { this.progress('Abrindo projeto…', 0.05); await loadProject(this, f); }
+    catch (e) { console.error(e); this.progress(null); toast('Erro ao abrir projeto: ' + e.message, 'err', 6000); }
+  }
+  async exportTexture({ size, format, quality, retro, down, name }) {
+    this.progress('Exportando…', 0.5);
+    await new Promise((r) => setTimeout(r, 30));
+    try {
+      const canvas = this.tex.renderOutput(size, retro, down);
+      const mime = format === 'jpg' ? 'image/jpeg' : 'image/png';
+      const blob = await new Promise((res) => canvas.toBlob(res, mime, quality));
+      download(blob, `${name}.${format}`);
+      toast(`Exportado ${size}×${size} ${format.toUpperCase()}`, 'ok');
+    } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 'err'); }
+    this.progress(null);
+  }
+  async resizeTexture(size) {
+    if (!this.model || size === this.tex.size) return;
+    this.history.clear();
+    await this.tex.resize(size, (t, p) => this.progress(t, p));
+    this.S.size = size; this.viewport.setMaps(this.tex.display.texture, this.tex.aoMap.texture, this.tex.edgeMap.texture);
+    this.progress(null); this.ui.refreshAll(); toast(`Textura agora em ${size}×${size}`, 'ok');
+  }
+
+  progress(text, p = 0) { this.ui.progress(text, p); }
+
+  // ---------------- frame loop ----------------
+  loop() {
+    requestAnimationFrame(this.loop);
+    const t = this.tex;
+    if (this.model && t.ready) {
+      if (this.painter.pending) { this.painter.flush(t.strokeRT, this.partsTex); t.dirty = true; }
+      if (t.dirty) { t.composite(); this.viewport.needsRender = true; }
+    }
+    if (this.viewport.needsRender) this.viewport.render();
+    if (this.ui.thumbsDirty && !this.stroking) { const now = performance.now(); if (!this._lt || now - this._lt > 250) { this._lt = now; this.ui.thumbsDirty = false; this.ui.refreshThumbs(); } }
+  }
+}
+
+window.app = new App();

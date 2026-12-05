@@ -1,0 +1,254 @@
+import * as THREE from 'three';
+import { computeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
+import { PARTS_FN } from './glsl.js';
+
+THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
+
+// Renderer + 3D view + 2D UV view (split screen in one canvas).
+export class Viewport {
+  constructor(container) {
+    this.el = container;
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+    r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    r.setClearColor(0x0d0e11, 1);
+    container.prepend(r.domElement);
+    r.domElement.className = 'gl';
+
+    this.layout = '3d'; // 3d | split | 2d
+    this.camera = new THREE.PerspectiveCamera(32, 1, 0.01, 100);
+    this.orbit = { target: new THREE.Vector3(), dist: 5, theta: 0.6, phi: 1.15 };
+    this.light = { theta: 0.9, phi: 0.9 };
+    this.scene = new THREE.Scene();
+    this.view2D = { cx: 0.5, cy: 0.5, zoom: 400 };
+    this.mode = { lit: false, wire: false, nearest: false, mapView: 0 };
+    this.needsRender = true;
+    this.depthDirty = true;
+
+    // background gradient
+    this.bgScene = new THREE.Scene();
+    const bg = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.999,1.0); }`,
+      fragmentShader: `varying vec2 vUv; void main(){ vec2 d=vUv-vec2(0.5,0.55); float v=1.0-dot(d,d)*1.6; vec3 c=mix(vec3(0.035,0.038,0.047), vec3(0.11,0.115,0.13), clamp(v,0.0,1.0)); gl_FragColor=vec4(c,1.0); }`,
+      depthWrite: false, depthTest: false,
+    }));
+    bg.frustumCulled = false; this.bgScene.add(bg);
+
+    this.displayMat = new THREE.ShaderMaterial({
+      vertexShader: `
+        attribute float partId; attribute vec3 bary;
+        varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vPart; varying vec3 vBary;
+        void main(){ vUv=uv; vN=normal; vW=position; vPart=partId; vBary=bary; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `
+        ${PARTS_FN}
+        uniform sampler2D uMap; uniform sampler2D uAO; uniform sampler2D uEdge; uniform int uView; uniform bool uLit; uniform bool uWire;
+        uniform vec3 uLight; uniform vec3 uCam; uniform float uHover; uniform bool uShowSel;
+        varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vPart; varying vec3 vBary;
+        void main(){
+          vec4 st = partState(vPart);
+          if(st.r < 0.5) discard;
+          vec3 c;
+          if(uView==1) c = vec3(texture2D(uAO, vUv).r);
+          else if(uView==2){ vec4 e = texture2D(uEdge, vUv); c = vec3(0.5) + vec3(e.r*0.5, e.r*0.4 - e.g*0.3, -e.g*0.5); }
+          else c = texture2D(uMap, vUv).rgb;
+          vec3 n = normalize(vN); if(!gl_FrontFacing) n = -n;
+          if(uLit){
+            vec3 lc = pow(c, vec3(2.2));
+            float d = max(dot(n, uLight), 0.0);
+            vec3 V = normalize(uCam - vW); vec3 H = normalize(uLight + V);
+            float hemi = 0.5 + 0.5*n.y;
+            vec3 col = lc * (0.9*d + mix(vec3(0.14,0.13,0.12), vec3(0.32,0.34,0.38), hemi));
+            col += pow(max(dot(n,H),0.0), 40.0)*0.06*d;
+            c = pow(col, vec3(1.0/2.2));
+          }
+          if(uShowSel && st.b > 0.5){ c = mix(c, vec3(1.0,0.66,0.25), 0.22); }
+          if(abs(vPart-uHover) < 0.5){ c = mix(c, vec3(1.0,0.75,0.35), 0.28); }
+          if(uWire){ vec3 w = fwidth(vBary); vec3 a = smoothstep(vec3(0.0), w*1.2, vBary); float e = 1.0 - min(min(a.x,a.y),a.z); c = mix(c, vec3(0.0), e*0.55); }
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+      uniforms: {
+        uParts: { value: null }, uMap: { value: null }, uAO: { value: null }, uEdge: { value: null }, uView: { value: 0 },
+        uLit: { value: false }, uWire: { value: false }, uLight: { value: new THREE.Vector3(0.5, 0.8, 0.4).normalize() },
+        uCam: { value: new THREE.Vector3() }, uHover: { value: -1 }, uShowSel: { value: true },
+      },
+      side: THREE.DoubleSide,
+    });
+    this.depthMat = new THREE.ShaderMaterial({
+      vertexShader: `attribute float partId; varying float vPart; void main(){ vPart=partId; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `${PARTS_FN} varying float vPart; void main(){ if(partState(vPart).r<0.5) discard; gl_FragColor=vec4(1.0); }`,
+      uniforms: { uParts: { value: null } }, side: THREE.DoubleSide,
+    });
+
+    // 2D view
+    this.cam2D = new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1);
+    this.scene2D = new THREE.Scene();
+    const checker = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `uniform sampler2D uMap; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(uMap, vUv).rgb, 1.0); }`,
+      uniforms: { uMap: { value: null } },
+    }));
+    checker.position.set(0.5, 0.5, 0); this.plane2D = checker; this.scene2D.add(checker);
+    const frame = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1, 1)), new THREE.LineBasicMaterial({ color: 0x3a3f4a }));
+    frame.position.set(0.5, 0.5, 0.001); this.scene2D.add(frame);
+    this.uvLines = null;
+
+    this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(container);
+    this.resize();
+  }
+
+  setModel(model, partsTex) {
+    if (this.mesh) { this.scene.remove(this.mesh); }
+    this.model = model;
+    const geo = model.geometry;
+    geo.computeBoundsTree();
+    this.mesh = new THREE.Mesh(geo, this.displayMat);
+    this.mesh.frustumCulled = false;
+    this.scene.add(this.mesh);
+    this.displayMat.uniforms.uParts.value = partsTex; this.depthMat.uniforms.uParts.value = partsTex;
+    this.depthMesh = new THREE.Mesh(geo, this.depthMat); this.depthMesh.frustumCulled = false;
+    this.depthScene = new THREE.Scene(); this.depthScene.add(this.depthMesh);
+    // UV wire lines
+    if (this.uvLines) this.scene2D.remove(this.uvLines);
+    const uv = geo.attributes.uv; const n = uv.count; const pts = new Float32Array(n * 2 * 3);
+    for (let t = 0; t < n / 3; t++) for (let e = 0; e < 3; e++) {
+      const a = t * 3 + e, b = t * 3 + (e + 1) % 3, o = (t * 3 + e) * 6;
+      pts[o] = uv.getX(a); pts[o + 1] = uv.getY(a); pts[o + 2] = 0.002; pts[o + 3] = uv.getX(b); pts[o + 4] = uv.getY(b); pts[o + 5] = 0.002;
+    }
+    const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    this.uvLines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xffb547, transparent: true, opacity: 0.22 }));
+    this.uvLines.visible = false;
+    this.scene2D.add(this.uvLines);
+    this.frame(); this.fit2D();
+  }
+
+  setMaps(display, ao, edge) {
+    const u = this.displayMat.uniforms; u.uMap.value = display; u.uAO.value = ao; u.uEdge.value = edge;
+    this.plane2D.material.uniforms.uMap.value = display;
+    this.needsRender = true;
+  }
+
+  // ----- layout / regions -----
+  resize() {
+    const w = this.el.clientWidth, h = this.el.clientHeight;
+    this.renderer.setSize(w, h, false);
+    this.renderer.domElement.style.width = w + 'px'; this.renderer.domElement.style.height = h + 'px';
+    this.w = w; this.h = h;
+    this.updateRegions();
+    if (this.depthRT) this.depthRT.dispose();
+    const pr = this.renderer.getPixelRatio();
+    const r3 = this.r3d;
+    this.depthRT = new THREE.WebGLRenderTarget(Math.max(1, Math.round(r3.w * pr)), Math.max(1, Math.round(r3.h * pr)), { depthBuffer: true });
+    this.depthRT.depthTexture = new THREE.DepthTexture(this.depthRT.width, this.depthRT.height, THREE.UnsignedIntType);
+    this.depthDirty = true; this.needsRender = true;
+  }
+
+  setLayout(l) { this.layout = l; this.resize(); }
+
+  updateRegions() {
+    const w = this.w, h = this.h;
+    if (this.layout === '3d') { this.r3d = { x: 0, y: 0, w, h }; this.r2d = null; }
+    else if (this.layout === '2d') { this.r3d = { x: 0, y: 0, w: 1, h: 1, hidden: true }; this.r2d = { x: 0, y: 0, w, h }; }
+    else { const hw = Math.floor(w / 2); this.r3d = { x: 0, y: 0, w: hw, h }; this.r2d = { x: hw + 1, y: 0, w: w - hw - 1, h }; }
+    this.camera.aspect = this.r3d.w / this.r3d.h; this.camera.updateProjectionMatrix();
+  }
+
+  regionAt(cx, cy) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x = cx - rect.left, y = cy - rect.top;
+    if (this.r2d && x >= this.r2d.x && x < this.r2d.x + this.r2d.w) return { kind: '2d', r: this.r2d, x: x - this.r2d.x, y: y, gy: this.r2d.h - y };
+    if (!this.r3d.hidden && x >= this.r3d.x && x < this.r3d.x + this.r3d.w) return { kind: '3d', r: this.r3d, x: x - this.r3d.x, y: y, gy: this.r3d.h - y };
+    return null;
+  }
+
+  // ----- camera -----
+  updateCamera() {
+    const o = this.orbit; const c = this.camera;
+    o.phi = Math.max(0.02, Math.min(Math.PI - 0.02, o.phi));
+    c.position.set(o.target.x + o.dist * Math.sin(o.phi) * Math.sin(o.theta), o.target.y + o.dist * Math.cos(o.phi), o.target.z + o.dist * Math.sin(o.phi) * Math.cos(o.theta));
+    c.lookAt(o.target);
+    c.near = Math.max(0.005, o.dist * 0.01); c.far = o.dist * 20 + 10;
+    c.updateProjectionMatrix(); c.updateMatrixWorld();
+    const lt = this.light; const L = new THREE.Vector3(Math.sin(lt.phi) * Math.sin(this.orbit.theta + lt.theta), Math.cos(lt.phi), Math.sin(lt.phi) * Math.cos(this.orbit.theta + lt.theta));
+    this.displayMat.uniforms.uLight.value.copy(L.normalize());
+    this.displayMat.uniforms.uCam.value.copy(c.position);
+    this.depthDirty = true; this.needsRender = true;
+  }
+
+  frame(box) {
+    const geo = this.model?.geometry; if (!geo) return;
+    const bs = box ? box.getBoundingSphere(new THREE.Sphere()) : geo.boundingSphere;
+    this.orbit.target.copy(bs.center);
+    this.orbit.dist = bs.radius / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 1.08;
+    this.updateCamera();
+  }
+
+  orbitBy(dx, dy) { this.orbit.theta -= dx * 0.008; this.orbit.phi -= dy * 0.008; this.updateCamera(); }
+  zoomBy(f) { this.orbit.dist = Math.max(0.05, Math.min(60, this.orbit.dist * f)); this.updateCamera(); }
+  panBy(dx, dy) {
+    const c = this.camera; const s = this.orbit.dist * Math.tan(THREE.MathUtils.degToRad(c.fov / 2)) * 2 / this.r3d.h;
+    const right = new THREE.Vector3().setFromMatrixColumn(c.matrixWorld, 0); const up = new THREE.Vector3().setFromMatrixColumn(c.matrixWorld, 1);
+    this.orbit.target.addScaledVector(right, -dx * s).addScaledVector(up, dy * s); this.updateCamera();
+  }
+  rotateLight(dx, dy) { this.light.theta += dx * 0.01; this.light.phi = Math.max(0.05, Math.min(Math.PI - 0.05, this.light.phi + dy * 0.01)); this.updateCamera(); }
+
+  // 2D view
+  fit2D() { if (!this.r2d) { this.view2D = { cx: 0.5, cy: 0.5, zoom: 400 }; return; } const z = Math.min(this.r2d.w, this.r2d.h) * 0.92; this.view2D = { cx: 0.5, cy: 0.5, zoom: z }; this.needsRender = true; }
+  view2DTransform() { const r = this.r2d; const v = this.view2D; return { ox: r.w / 2 - v.cx * v.zoom, oy: r.h / 2 - v.cy * v.zoom, scale: v.zoom }; }
+  screenToUV(x, gy) { const t = this.view2DTransform(); return new THREE.Vector2((x - t.ox) / t.scale, (gy - t.oy) / t.scale); }
+  pan2D(dx, dy) { this.view2D.cx -= dx / this.view2D.zoom; this.view2D.cy += dy / this.view2D.zoom; this.needsRender = true; }
+  zoom2D(f, x, gy) {
+    const before = this.screenToUV(x, gy);
+    this.view2D.zoom = Math.max(50, Math.min(40000, this.view2D.zoom * f));
+    const after = this.screenToUV(x, gy);
+    this.view2D.cx += before.x - after.x; this.view2D.cy += before.y - after.y; this.needsRender = true;
+  }
+
+  // ----- picking -----
+  pick(x, y) {
+    if (!this.mesh) return null;
+    const ndc = new THREE.Vector2(x / this.r3d.w * 2 - 1, -(y / this.r3d.h) * 2 + 1);
+    const rc = new THREE.Raycaster(); rc.setFromCamera(ndc, this.camera);
+    const hits = rc.intersectObject(this.mesh, false);
+    const parts = this.model.parts;
+    for (const h of hits) {
+      const pid = this.model.geometry.attributes.partId.getX(h.face.a);
+      if (parts[pid].visible) return { point: h.point, uv: h.uv, part: pid, face: h.faceIndex };
+    }
+    return null;
+  }
+
+  // ----- render -----
+  renderDepth() {
+    if (!this.mesh || this.r3d.hidden) return;
+    const r = this.renderer;
+    r.setRenderTarget(this.depthRT); r.clear(true, true, false); r.render(this.depthScene, this.camera); r.setRenderTarget(null);
+    this.depthDirty = false;
+  }
+
+  render() {
+    const r = this.renderer; const pr = r.getPixelRatio(); const H = this.h;
+    r.setRenderTarget(null); r.autoClear = false;
+    r.setScissorTest(false); r.setViewport(0, 0, this.w, this.h); r.clear();
+    const u = this.displayMat.uniforms;
+    u.uLit.value = this.mode.lit; u.uWire.value = this.mode.wire; u.uView.value = this.mode.mapView;
+    if (!this.r3d.hidden) {
+      const a = this.r3d;
+      r.setScissorTest(true); r.setScissor(a.x, H - a.y - a.h, a.w, a.h); r.setViewport(a.x, H - a.y - a.h, a.w, a.h);
+      r.render(this.bgScene, this.camera);
+      r.clearDepth();
+      if (this.mesh) r.render(this.scene, this.camera);
+    }
+    if (this.r2d) {
+      const a = this.r2d; const v = this.view2D;
+      r.setScissorTest(true); r.setScissor(a.x, H - a.y - a.h, a.w, a.h); r.setViewport(a.x, H - a.y - a.h, a.w, a.h);
+      r.setClearColor(0x0a0b0d, 1); r.clear(); r.setClearColor(0x0d0e11, 1);
+      const hw = a.w / 2 / v.zoom, hh = a.h / 2 / v.zoom;
+      this.cam2D.left = v.cx - hw; this.cam2D.right = v.cx + hw; this.cam2D.top = v.cy + hh; this.cam2D.bottom = v.cy - hh; this.cam2D.updateProjectionMatrix();
+      if (this.uvLines) this.uvLines.visible = this.showUVLines !== false;
+      r.render(this.scene2D, this.cam2D);
+    }
+    r.setScissorTest(false); r.autoClear = true;
+    this.needsRender = false;
+  }
+}

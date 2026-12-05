@@ -1,0 +1,138 @@
+// Procedural brush alphas (white = paint). 256x256 canvases.
+const S = 256;
+
+function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+function canvas() { const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, S, S); return [c, x]; }
+function blurCanvas(c, px) { const [o, x] = canvas(); x.filter = `blur(${px}px)`; x.drawImage(c, 0, 0); return o; }
+function radialFade(c, inner = 0.6) {
+  const x = c.getContext('2d'); x.globalCompositeOperation = 'destination-in';
+  const g = x.createRadialGradient(S / 2, S / 2, S * 0.5 * inner, S / 2, S / 2, S / 2);
+  g.addColorStop(0, '#fff'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, S, S);
+  x.globalCompositeOperation = 'source-over'; return c;
+}
+function valueNoise(r, scale) {
+  const n = Math.ceil(S / scale) + 2; const g = Array.from({ length: n * n }, r);
+  return (x, y) => {
+    const fx = x / scale, fy = y / scale, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+    const a = g[iy * n + ix], b = g[iy * n + ix + 1], c = g[(iy + 1) * n + ix], d = g[(iy + 1) * n + ix + 1];
+    const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+    return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+  };
+}
+function noiseMask(c, seed, scale, contrast, octaves = 3) {
+  const r = rng(seed); const fns = []; for (let o = 0; o < octaves; o++) fns.push(valueNoise(r, scale / (2 ** o)));
+  const x = c.getContext('2d'); const img = x.getImageData(0, 0, S, S); const d = img.data;
+  for (let y = 0; y < S; y++) for (let xx = 0; xx < S; xx++) {
+    let v = 0, a = 1, t = 0; for (const f of fns) { v += f(xx, y) * a; t += a; a *= 0.5; } v /= t;
+    v = Math.max(0, Math.min(1, (v - 0.5) * contrast + 0.5)); const i = (y * S + xx) * 4; d[i] = d[i + 1] = d[i + 2] = d[i] * v;
+  }
+  x.putImageData(img, 0, 0); return c;
+}
+
+const makers = {
+  square() { const [c, x] = canvas(); x.fillStyle = '#fff'; x.fillRect(2, 2, S - 4, S - 4); return c; },
+  flat() { // flat handpaint brush: elongated soft-edged rectangle with bristle texture
+    const [c, x] = canvas(); const r = rng(11);
+    for (let i = 0; i < 140; i++) { const yy = S * 0.3 + r() * S * 0.4; x.strokeStyle = `rgba(255,255,255,${0.35 + r() * 0.65})`; x.lineWidth = 1 + r() * 3; x.beginPath(); x.moveTo(S * 0.08 + r() * 12, yy); x.lineTo(S * 0.92 - r() * 12, yy + (r() - 0.5) * 4); x.stroke(); }
+    return radialFade(blurCanvas(c, 1.2), 0.75);
+  },
+  bristle() {
+    const [c, x] = canvas(); const r = rng(5);
+    for (let i = 0; i < 90; i++) { const a = r() * Math.PI * 2, d = Math.sqrt(r()) * S * 0.42; x.fillStyle = `rgba(255,255,255,${0.4 + r() * 0.6})`; x.beginPath(); x.arc(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d, 3 + r() * 10, 0, 7); x.fill(); }
+    return blurCanvas(c, 1.5);
+  },
+  chalk() {
+    const [c, x] = canvas(); x.fillStyle = '#fff'; x.beginPath(); x.arc(S / 2, S / 2, S * 0.45, 0, 7); x.fill();
+    const r = rng(9); const img = x.getImageData(0, 0, S, S); const d = img.data;
+    for (let i = 0; i < d.length; i += 4) { const v = r(); d[i] = d[i + 1] = d[i + 2] = d[i] * (v > 0.45 ? 1 : v * 1.4); }
+    x.putImageData(img, 0, 0); return radialFade(blurCanvas(c, 0.6), 0.7);
+  },
+  dry() {
+    const [c, x] = canvas(); const r = rng(21);
+    for (let i = 0; i < 60; i++) { const yy = S * 0.15 + r() * S * 0.7; x.strokeStyle = `rgba(255,255,255,${0.3 + r() * 0.7})`; x.lineWidth = 1 + r() * 5; x.setLineDash([4 + r() * 30, 2 + r() * 14]); x.beginPath(); x.moveTo(S * 0.05, yy); x.lineTo(S * 0.95, yy + (r() - 0.5) * 6); x.stroke(); }
+    return radialFade(blurCanvas(c, 0.8), 0.55);
+  },
+  spatter() {
+    const [c, x] = canvas(); const r = rng(3);
+    for (let i = 0; i < 70; i++) { const a = r() * 7, d = Math.pow(r(), 0.7) * S * 0.45; const rad = 1 + Math.pow(r(), 3) * 16; x.fillStyle = '#fff'; x.beginPath(); x.arc(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d, rad, 0, 7); x.fill(); }
+    return c;
+  },
+  grunge() { const [c, x] = canvas(); x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); noiseMask(c, 17, 64, 3.2, 4); return radialFade(c, 0.4); },
+  chips() {
+    const [c, x] = canvas(); const r = rng(77);
+    for (let k = 0; k < 9; k++) {
+      const cx = S * (0.25 + r() * 0.5), cy = S * (0.25 + r() * 0.5), rad = S * (0.06 + r() * 0.16); const n = 5 + Math.floor(r() * 5);
+      x.fillStyle = '#fff'; x.beginPath();
+      for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2 + r() * 0.5; const rr = rad * (0.5 + r() * 0.6); const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr; i ? x.lineTo(px, py) : x.moveTo(px, py); }
+      x.closePath(); x.fill();
+    }
+    return c;
+  },
+  scratch() {
+    const [c, x] = canvas(); const r = rng(31); x.lineCap = 'round';
+    for (let i = 0; i < 5; i++) { x.strokeStyle = `rgba(255,255,255,${0.6 + r() * 0.4})`; x.lineWidth = 1.5 + r() * 3; const yy = S * 0.4 + r() * S * 0.2; x.beginPath(); x.moveTo(S * 0.05 + r() * 30, yy); x.quadraticCurveTo(S / 2, yy + (r() - 0.5) * 30, S * 0.95 - r() * 30, yy + (r() - 0.5) * 20); x.stroke(); }
+    return c;
+  },
+  cloud() { const [c, x] = canvas(); x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); noiseMask(c, 23, 90, 1.6, 4); return radialFade(c, 0.05); },
+  dots() {
+    const [c, x] = canvas(); x.fillStyle = '#fff';
+    for (let yy = 0; yy < S; yy += 16) for (let xx = (yy / 16) % 2 * 8; xx < S; xx += 16) { x.beginPath(); x.arc(xx + 4, yy + 4, 3.5, 0, 7); x.fill(); }
+    const g = x; g.globalCompositeOperation = 'destination-in'; g.beginPath(); g.arc(S / 2, S / 2, S * 0.48, 0, 7); g.fill(); g.globalCompositeOperation = 'source-over';
+    return c;
+  },
+  rust() { const [c, x] = canvas(); x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); noiseMask(c, 41, 40, 5, 4); return radialFade(c, 0.3); },
+  leaf() {
+    const [c, x] = canvas(); x.fillStyle = '#fff'; x.beginPath(); x.ellipse(S / 2, S / 2, S * 0.46, S * 0.16, 0, 0, 7); x.fill();
+    return blurCanvas(c, 2.5);
+  },
+};
+
+// Presets: alpha + default dynamics. `round` uses the analytic round tip with hardness.
+export const BRUSH_PRESETS = [
+  { id: 'round-hard', name: 'Redondo duro', alpha: 'round', hardness: 0.85, spacing: 0.08 },
+  { id: 'round-soft', name: 'Redondo suave', alpha: 'round', hardness: 0.0, spacing: 0.08, flow: 0.5 },
+  { id: 'flat', name: 'Chato handpaint', alpha: 'flat', spacing: 0.06, angleMode: 1, roundness: 1, pressureFlow: true },
+  { id: 'leaf', name: 'Pincel folha', alpha: 'leaf', spacing: 0.06, angleMode: 1, pressureFlow: true },
+  { id: 'bristle', name: 'Cerdas', alpha: 'bristle', spacing: 0.1, angleMode: 1, flow: 0.7 },
+  { id: 'chalk', name: 'Giz', alpha: 'chalk', spacing: 0.12, angleJitter: 1, flow: 0.8 },
+  { id: 'dry', name: 'Pincel seco', alpha: 'dry', spacing: 0.08, angleMode: 1, flow: 0.6 },
+  { id: 'square', name: 'Pixel', alpha: 'square', spacing: 0.25, hardness: 1, pixel: true },
+  { id: 'spatter', name: 'Respingo', alpha: 'spatter', spacing: 0.6, angleJitter: 1, sizeJitter: 0.5, scatter: 0.6 },
+  { id: 'grunge', name: 'Grunge', alpha: 'grunge', spacing: 0.3, angleJitter: 1, sizeJitter: 0.3, flow: 0.6 },
+  { id: 'chips', name: 'Lascas', alpha: 'chips', spacing: 0.4, angleJitter: 1, sizeJitter: 0.5, scatter: 0.3 },
+  { id: 'scratch', name: 'Arranhão', alpha: 'scratch', spacing: 0.15, angleMode: 1 },
+  { id: 'rust', name: 'Mancha', alpha: 'rust', spacing: 0.35, angleJitter: 1, sizeJitter: 0.4, flow: 0.7 },
+  { id: 'cloud', name: 'Nuvem', alpha: 'cloud', spacing: 0.2, angleJitter: 1, flow: 0.35 },
+  { id: 'dots', name: 'Pontilhado', alpha: 'dots', spacing: 0.5, angleJitter: 0 },
+];
+
+const cache = {};
+export function brushCanvas(alpha) {
+  if (alpha === 'round') return null;
+  if (!cache[alpha]) cache[alpha] = makers[alpha] ? makers[alpha]() : makers.square();
+  return cache[alpha];
+}
+export function registerCustomAlpha(id, img) {
+  const [c, x] = canvas(); x.drawImage(img, 0, 0, S, S);
+  const d = x.getImageData(0, 0, S, S); // luminance; if image has alpha use alpha * luminance
+  for (let i = 0; i < d.data.length; i += 4) { const l = (d.data[i] * 0.3 + d.data[i + 1] * 0.59 + d.data[i + 2] * 0.11) * d.data[i + 3] / 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = l; d.data[i + 3] = 255; }
+  x.putImageData(d, 0, 0); cache[id] = c; return c;
+}
+
+// Small preview stroke for the library grid.
+export function brushPreview(preset, w = 92, h = 40) {
+  const c = document.createElement('canvas'); c.width = w * 2; c.height = h * 2; const x = c.getContext('2d');
+  const a = brushCanvas(preset.alpha);
+  const steps = 26; const r = rng(4);
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps; const px = 14 + t * (w * 2 - 28); const py = h + Math.sin(t * Math.PI * 2) * h * 0.4;
+    const press = Math.sin(t * Math.PI) * 0.8 + 0.2; const sz = h * 0.9 * press;
+    x.save(); x.translate(px, py);
+    const ang = preset.angleMode === 1 ? Math.atan2(Math.cos(t * Math.PI * 2) * h * 0.4 * Math.PI * 2, w * 2) : (preset.angleJitter ? r() * 6.28 : 0);
+    x.rotate(ang); x.globalAlpha = 0.85 * (preset.flow ?? 1);
+    if (!a) { const g = x.createRadialGradient(0, 0, sz * 0.5 * (preset.hardness ?? 0.5), 0, 0, sz * 0.5); g.addColorStop(0, '#fff'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.beginPath(); x.arc(0, 0, sz * 0.5, 0, 7); x.fill(); }
+    else { x.globalCompositeOperation = 'lighter'; x.globalAlpha *= 0.5; x.drawImage(a, -sz / 2, -sz / 2, sz, sz); }
+    x.restore();
+  }
+  return c;
+}
