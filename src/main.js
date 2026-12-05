@@ -11,11 +11,12 @@ import { Viewport } from './engine/viewport.js';
 import { loadModelBuffer, makeDemoModel } from './engine/model.js';
 import { BRUSH_PRESETS, registerStamp } from './engine/brushes.js';
 import { GENERATORS } from './engine/generators.js';
-import { h, icon, initTooltips, toast, modal, seg, pickFile, download, hex2rgb } from './ui/dom.js';
+import { h, icon, initTooltips, toast, modal, seg, pickFile, download, hex2rgb, menu } from './ui/dom.js';
 import { buildUI } from './ui/panels.js';
 import { buildLUT, applyLUT } from './ui/curve.js';
 import { envFromFile } from './engine/env.js';
 import { GradientTool } from './engine/tools.js';
+import { SMART_MATERIALS, userMaterials, saveUserMaterial, deleteUserMaterial } from './engine/smartmat.js';
 import { WORLD_UNIT } from './engine/painter.js';
 import { saveProjectZip, loadProjectBlob, autosave, findAutosave, recoverAutosave, newUid, saveVersion, loadVersion } from './engine/project.js';
 import { listVersions, deleteVersion, persistStorage } from './engine/storage.js';
@@ -166,7 +167,8 @@ class App {
 
   // ---------------- tools / brush ----------------
   setTool(t) {
-    this.S.tool = t; this.updateParts(); this.ui.refreshTools(); this.updateCursorStyle();
+    if (this.placeMode) { this.placeMode = null; this.ui?.refreshProps(); }
+    this.S.tool = t; if (this.viewport) { this.viewport.displayMat.uniforms.uHover.value = -1; this.viewport.needsRender = true; } this.updateParts(); this.ui.refreshTools(); this.updateCursorStyle();
   }
   applyPreset(id) {
     const p = BRUSH_PRESETS.find((b) => b.id === id); if (!p) return;
@@ -232,6 +234,58 @@ class App {
     this.pushStruct('Remover máscara', () => { L.mask = m; L.rev++; this.tex.changed(); }, () => { L.mask = null; L.rev++; this.tex.changed(); }, () => { if (L.mask !== m) m.dispose(); });
     this.dirtyDoc();
   }
+  // ---------------- smart materials ----------------
+  async smartMenu(anchor) {
+    const user = await userMaterials();
+    menu(anchor, [
+      ...SMART_MATERIALS.map((m) => ({ icon: m.icon, label: m.name, run: () => this.applySmartMaterial(m) })),
+      ...(user.length ? ['-', ...user.map((m) => ({ icon: 'package', label: m.name, run: () => this.applySmartMaterial(m) }))] : []),
+      '-',
+      { icon: 'upload', label: 'Importar material (.json)', run: () => this.importSmartMaterial() },
+      ...(user.length ? [{ icon: 'trash-2', label: 'Apagar materiais salvos…', run: () => this.manageSmartMaterials() }] : []),
+    ]);
+  }
+  applySmartMaterial(m) {
+    if (!this.model) return toast('Abra um modelo primeiro.');
+    const T = this.tex; const snap = [...T.layers]; const act = T.activeId;
+    const G = T.createLayer('group', null, { name: m.name }); G._parentSet = true; G.parent = null;
+    const ai = T.layers.findIndex((l) => l.id === T.activeId);
+    let idx = ai >= 0 ? ai + 1 : T.layers.length;
+    for (const it of m.items) {
+      const L = it.type === 'adjust' ? T.createLayer('adjust', null, { adjType: it.adj, params: it.params, opacity: it.opacity, name: it.name })
+        : T.createLayer('gen', it.gen, { params: it.params, opacity: it.opacity, blend: it.blend, name: it.name });
+      L.parent = G.id; T.layers.splice(idx++, 0, L);
+    }
+    T.layers.splice(idx, 0, G); T.activeId = G.id; T.editMask = false;
+    if (this.anySelected()) { T.addMask(G, 0); T.beginLiveStroke(new THREE.Vector3(1, 1, 1), false); T.fillParts(0, 1); const r = T.commitStroke(); r?.rt.dispose(); }
+    T.changed();
+    const after = [...T.layers];
+    this.pushStruct('Smart material', () => { T.layers = [...snap]; T.activeId = act; T.changed(); }, () => { T.layers = [...after]; T.activeId = G.id; T.changed(); });
+    this.dirtyDoc();
+    toast(`"${m.name}" aplicado${this.anySelected() ? ' nas peças selecionadas' : ''}`, 'ok');
+  }
+  serializeGroup(G) {
+    const items = this.tex.descendants(G).filter((l) => l.parent === G.id && (l.type === 'gen' || l.type === 'adjust'))
+      .map((l) => (l.type === 'gen' ? { type: 'gen', gen: l.genType, name: l.name, params: l.params, blend: l.blend, opacity: l.opacity } : { type: 'adjust', adj: l.adjType, name: l.name, params: l.params, opacity: l.opacity }));
+    return { id: 'u' + Date.now(), name: G.name, icon: 'package', items };
+  }
+  async saveSmartMaterial(G) {
+    const m = this.serializeGroup(G);
+    if (!m.items.length) return toast('O grupo precisa ter geradores ou ajustes (camadas de pintura não entram).', 'err');
+    await saveUserMaterial(m);
+    download(new Blob([JSON.stringify({ app: 'PaintRetro', kind: 'smartmaterial', material: m }, null, 2)], { type: 'application/json' }), `${G.name}.material.json`);
+    toast('Smart material salvo (e baixado como .json)', 'ok');
+  }
+  async importSmartMaterial() {
+    const f = await pickFile('.json'); if (!f) return;
+    try { const j = JSON.parse(await f.text()); const m = j.material || j; if (!m.items) throw new Error(); m.id = 'u' + Date.now(); await saveUserMaterial(m); toast(`Material "${m.name}" importado`, 'ok'); }
+    catch { toast('Arquivo de material inválido', 'err'); }
+  }
+  async manageSmartMaterials() {
+    const list = await userMaterials();
+    const md = modal({ title: 'Materiais salvos', icon: 'package', body: h('div.plist', {}, list.map((m) => h('div.pitem', {}, h('span.nm', {}, m.name), h('button.ib.sm', { tip: 'Apagar', onclick: async () => { await deleteUserMaterial(m.id); md.close(); this.manageSmartMaterials(); } }, icon('trash-2'))))) });
+  }
+
   addGroup(wrapActive) {
     if (!this.model) return;
     const A0 = this.tex.active;
@@ -305,6 +359,12 @@ class App {
       this.tex.regenerate(L); this.ui.refreshProps();
       const after = { ...L.params };
       this.pushStruct('Ângulo', () => { L.params = { ...before }; this.tex.regenerate(L); this.ui.refreshProps(); }, () => { L.params = { ...after }; this.tex.regenerate(L); this.ui.refreshProps(); });
+      this.dirtyDoc();
+    } else if (id === 'addpt') {
+      this.placeMode = { L }; this.ui.refreshProps(); toast('Clique no modelo para adicionar focos de fogo. Esc termina.');
+    } else if (id === 'clearpts') {
+      const before = structuredClone(L.params.pts || []); L.params.pts = []; this.tex.regenerate(L); this.ui.refreshProps();
+      this.pushStruct('Limpar focos', () => { L.params.pts = structuredClone(before); this.tex.regenerate(L); this.ui.refreshProps(); }, () => { L.params.pts = []; this.tex.regenerate(L); this.ui.refreshProps(); });
       this.dirtyDoc();
     } else if (id === 'load') {
       const f = await pickFile('.hdr,image/*'); if (!f) return;
@@ -421,6 +481,14 @@ class App {
       })();
       if (navMode) { nav = { mode: navMode, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, reg, alt: e.altKey && b === 0, size0: this.S.brush.size, hard0: this.S.brush.hardness, flow0: this.S.brush.flow }; return; }
       if (b !== 0 && !(e.pointerType === 'pen' && b === 5)) return;
+      if (this.placeMode && reg.kind === '3d') {
+        const hit = vp.surfaceHit(reg.x, reg.y); if (!hit) return;
+        const L = this.placeMode.L; const before = structuredClone(L.params.pts || []);
+        L.params.pts = [...before, [hit.point.x, hit.point.y, hit.point.z, 1]].slice(-16); this.tex.regenerate(L); this.ui.refreshProps();
+        const after = structuredClone(L.params.pts);
+        this.pushStruct('Foco de fogo', () => { L.params.pts = structuredClone(before); this.tex.regenerate(L); this.ui.refreshProps(); }, () => { L.params.pts = structuredClone(after); this.tex.regenerate(L); this.ui.refreshProps(); });
+        this.dirtyDoc(); return;
+      }
       const tool = (e.pointerType === 'pen' && b === 5) ? 'eraser' : this.S.tool;
       this.toolDown(tool, reg, e);
     });
@@ -661,6 +729,7 @@ class App {
       if (mod && k === 'o') { e.preventDefault(); this.openModelDialog(); return; }
       if (mod && e.shiftKey && k === 'n') { e.preventDefault(); this.addLayer('paint'); return; }
       if (mod) return;
+      if (k === 'escape') { if (this.placeMode) { this.placeMode = null; this.ui.refreshProps(); toast('Modo de focos encerrado'); } return; }
       const b = this.S.brush;
       switch (k) {
         case 'b': this.setTool('brush'); break;

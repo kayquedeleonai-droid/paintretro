@@ -7,6 +7,7 @@ import { BLEND_MODES } from '../engine/glsl.js';
 import { ENV_PRESETS } from '../engine/env.js';
 import { ADJUSTMENTS, ADJ_ORDER } from '../engine/adjust.js';
 import { textPanel } from './text.js';
+import { SMART_MATERIALS } from '../engine/smartmat.js';
 import { brushColorCanvas, brushCanvas } from '../engine/brushes.js';
 
 const LOGO = `<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="6" fill="#12191c" stroke="#24363b"/><rect x="6" y="13" width="3" height="5" fill="#1b9fbf"/><rect x="9" y="10" width="3" height="8" fill="#38c6d6"/><rect x="12" y="7" width="3" height="11" fill="#6fe8de"/><rect x="15" y="5" width="3" height="3" fill="#d4fff9"/></svg>`;
@@ -141,6 +142,10 @@ export function buildUI(A) {
 
   // ---- generators tab ----
   tabBodies.gen = () => h('div', {},
+    h('div.sec', {}, h('div.sec-h', {}, icon('package'), 'Smart materials', h('div.spacer'), ib('ellipsis', 'Mais (importar, salvos)', (e) => A.smartMenu(e.currentTarget), { class: 'sm' })),
+      h('div.hint', { style: { marginBottom: '8px' } }, 'Aplica um material completo num grupo. Com peças selecionadas, vale só nelas.'),
+      h('div.glib', {}, SMART_MATERIALS.map((m) => h('button.gitem', { onclick: () => A.applySmartMaterial(m) }, h('div.gi', {}, icon(m.icon)), h('div', {}, h('b', {}, m.name), h('small', {}, m.items.length + ' camadas')), h('div.add', {}, icon('plus')))))),
+    h('div.sec', {}, h('div.sec-h', {}, icon('sparkles'), 'Geradores')),
     h('div.sec', {}, h('div.hint', {}, 'Geradores criam uma camada procedural (como no Painter), mas a saída é cor pura. ', h('b', {}, 'Shift+clique'), ' cria com máscara preta: aí você pinta onde o efeito aparece.')),
     h('div.sec', {}, h('div.glib', {}, GEN_ORDER.map((k) => {
       const g = GENERATORS[k];
@@ -414,6 +419,8 @@ export function buildUI(A) {
             obs.observe(document.body, { childList: true });
           });
           ps.append(btn);
+        } else if (p.t === 'points') {
+          ps.append(h('div.hint', { style: { margin: '4px 0 8px' } }, `${(L.params[p.k] || []).length} foco(s) de fogo` + (A.placeMode?.L === L ? ' · clique no modelo para adicionar (Esc termina)' : '')));
         } else if (p.t === 'env') {
           const opts = Object.entries(ENV_PRESETS).map(([k, e]) => [e.name, k]); if (L.envTex) opts.push([L.envName || 'Personalizado', 'custom']);
           ps.append(h('div.row', {}, h('span.lbl', {}, p.label), select(opts, L.params[p.k], (v) => A.setParam(L, p.k, v, L.params[p.k]))));

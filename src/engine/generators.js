@@ -211,6 +211,165 @@ export const GENERATORS = {
       if(p_steps > 1.5){ float l = dot(col, vec3(0.299,0.587,0.114)); float q = post(l, p_steps); col *= q/max(l,1e-3); }
       return vec4(col, 1.0);`,
   },
+  wood: {
+    name: 'Madeira', icon: 'trees', blend: 0, opacity: 1,
+    params: [
+      { k: 'c1', t: 'color', v: '#8a5d36', label: 'Clara' },
+      { k: 'c2', t: 'color', v: '#4d301a', label: 'Escura' },
+      { k: 'axis', t: 'select', v: 0, options: ['Veio em X', 'Veio em Y', 'Veio em Z'], label: 'Direção' },
+      { k: 'planks', t: 'range', v: 4, min: 0, max: 20, step: 1, label: 'Tábuas' },
+      { k: 'gap', t: 'range', v: 0.04, min: 0, max: 0.2, step: 0.005, label: 'Fresta' },
+      { k: 'rings', t: 'range', v: 7, min: 1, max: 30, step: 0.1, label: 'Anéis' },
+      { k: 'grain', t: 'range', v: 0.6, min: 0, max: 2, step: 0.01, label: 'Fibras' },
+      { k: 'steps', t: 'range', v: 4, min: 0, max: 8, step: 1, label: 'Faixas (handpaint)' },
+      { k: 'seed', t: 'seed', v: 2, label: 'Semente' },
+    ],
+    body: `
+      vec3 q = P + SEED*0.1;
+      float a, u, v;
+      if(p_axis < 0.5){ a = q.x; u = q.y; v = q.z; } else if(p_axis < 1.5){ a = q.y; u = q.x; v = q.z; } else { a = q.z; u = q.y; v = q.x; }
+      float pl = p_planks > 0.5 ? floor(u*p_planks*0.5) : 0.0;
+      float ph = hash13(vec3(pl, 3.1, 7.7) + SEED);
+      float ring = fract((v + u*0.3 + fbm(vec3(a*0.35, u*1.5, v*1.5) + ph*10.0, 3)*0.35)*p_rings + ph);
+      ring = post(smoothstep(0.1, 0.9, ring), p_steps);
+      float gr = snoise(vec3(a*0.6, u*60.0, v*60.0) + ph*20.0);
+      vec3 col = mix(p_c2, p_c1, ring) * (1.0 + gr*0.08*p_grain);
+      col *= 0.9 + 0.2*ph;
+      if(p_planks > 0.5){ float d = fract(u*p_planks*0.5); float g = smoothstep(0.0, p_gap, d) * smoothstep(1.0, 1.0 - p_gap, d); col *= mix(0.3, 1.0, g); }
+      return vec4(col, 1.0);`,
+  },
+  camo: {
+    name: 'Camuflagem', icon: 'shield', blend: 0, opacity: 1,
+    params: [
+      { k: 'type', t: 'select', v: 0, options: ['Woodland', 'Deserto', 'Digital', 'Tigre'], label: 'Padrão' },
+      { k: 'c1', t: 'color', v: '#5a5a3c', label: 'Cor 1' },
+      { k: 'c2', t: 'color', v: '#3c4428', label: 'Cor 2' },
+      { k: 'c3', t: 'color', v: '#6e5a3c', label: 'Cor 3' },
+      { k: 'c4', t: 'color', v: '#1e1e1a', label: 'Cor 4' },
+      { k: 'scale', t: 'range', v: 2.5, min: 0.3, max: 20, step: 0.1, label: 'Escala' },
+      { k: 'pix', t: 'range', v: 10, min: 2, max: 40, step: 1, label: 'Pixel (digital)' },
+      { k: 'seed', t: 'seed', v: 4, label: 'Semente' },
+    ],
+    body: `
+      vec3 q = P*p_scale + SEED;
+      if(p_type > 1.5 && p_type < 2.5) q = floor(q*p_pix/p_scale)/(p_pix/p_scale);
+      float n1 = fbm01(q, 4), n2 = fbm01(q*1.3 + 7.1, 4), n3 = fbm01(q*0.8 + 13.7, 4);
+      vec3 col = p_c1;
+      if(p_type < 0.5 || p_type > 1.5 && p_type < 2.5){ if(n1 > 0.52) col = p_c2; if(n2 > 0.56) col = p_c3; if(n3 > 0.6) col = p_c4; }
+      else if(p_type < 1.5){ if(n1 > 0.55) col = p_c3; if(n2 > 0.62) col = p_c2; }
+      else { col = n1 > 0.5 ? p_c1 : p_c3; float st = sin((q.x + q.z + fbm(q*0.7, 3)*2.5)*5.0); if(st > 0.55) col = p_c4; }
+      return vec4(col, 1.0);`,
+  },
+  peel: {
+    name: 'Tinta descascando', icon: 'layers-3', blend: 0, opacity: 1,
+    desc: 'Placas de tinta soltando, revelando o material de baixo, com contorno e sombra.',
+    params: [
+      { k: 'under', t: 'color', v: '#8a8f94', label: 'Material de baixo' },
+      { k: 'rim', t: 'color', v: '#e8e1cf', label: 'Borda da tinta' },
+      { k: 'amount', t: 'range', v: 0.3, min: 0, max: 1, step: 0.01, label: 'Quantidade' },
+      { k: 'scale', t: 'range', v: 4, min: 0.5, max: 30, step: 0.1, label: 'Escala' },
+      { k: 'edges', t: 'range', v: 0.8, min: 0, max: 2, step: 0.01, label: 'Mais nas quinas' },
+      { k: 'seed', t: 'seed', v: 8, label: 'Semente' },
+    ],
+    body: `
+      float n = fbm01(P*p_scale + SEED, 5) + E.r*p_edges*0.35 + (1.0-AO)*0.15;
+      float th = 1.0 - p_amount*0.8;
+      float m = smoothstep(th, th + 0.008, n);
+      float ring = smoothstep(th - 0.035, th, n) * (1.0 - m);
+      float inner = smoothstep(th, th + 0.05, n);
+      vec3 col = p_under * (0.85 + 0.3*fbm01(P*p_scale*8.0, 3));
+      col *= mix(0.45, 1.0, inner);
+      return vec4(mix(p_rim, col, m), max(m, ring*0.9));`,
+  },
+  moss: {
+    name: 'Musgo / limo', icon: 'sprout', blend: 0, opacity: 1,
+    params: [
+      { k: 'c1', t: 'color', v: '#4f6b2a', label: 'Claro' },
+      { k: 'c2', t: 'color', v: '#26381a', label: 'Escuro' },
+      { k: 'amount', t: 'range', v: 0.35, min: 0, max: 1, step: 0.01, label: 'Quantidade' },
+      { k: 'up', t: 'range', v: 1, min: 0, max: 3, step: 0.01, label: 'Em cima' },
+      { k: 'cav', t: 'range', v: 0.8, min: 0, max: 2, step: 0.01, label: 'Nas cavidades' },
+      { k: 'scale', t: 'range', v: 5, min: 0.5, max: 40, step: 0.1, label: 'Escala' },
+      { k: 'seed', t: 'seed', v: 6, label: 'Semente' },
+    ],
+    body: `
+      float base = pow(clamp(N.y*0.5+0.5,0.0,1.0), 2.0)*p_up*0.5 + ((1.0-AO) + E.g)*p_cav*0.4;
+      float n = fbm01(P*p_scale + SEED, 5);
+      float m = levels(base + (n-0.5)*0.9, 1.0 - p_amount, 5.0);
+      vec3 col = mix(p_c2, p_c1, fbm01(P*p_scale*3.0 + SEED + 3.0, 4));
+      return vec4(col, m);`,
+  },
+  snow: {
+    name: 'Neve', icon: 'snowflake', blend: 0, opacity: 1,
+    params: [
+      { k: 'c1', t: 'color', v: '#f4f8fc', label: 'Neve' },
+      { k: 'c2', t: 'color', v: '#a9bcd6', label: 'Sombra' },
+      { k: 'amount', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Quantidade' },
+      { k: 'soft', t: 'range', v: 0.08, min: 0.005, max: 0.5, step: 0.005, label: 'Borda' },
+      { k: 'scale', t: 'range', v: 6, min: 0.5, max: 40, step: 0.1, label: 'Escala' },
+      { k: 'seed', t: 'seed', v: 1, label: 'Semente' },
+    ],
+    body: `
+      float up = N.y + (fbm01(P*p_scale + SEED, 4)-0.5)*0.4;
+      float th = 1.0 - p_amount*1.6;
+      float m = smoothstep(th, th + p_soft, up);
+      vec3 col = mix(p_c2, p_c1, smoothstep(th, th + 0.3, up) * mix(0.6, 1.0, AO));
+      return vec4(col, m);`,
+  },
+  fabric: {
+    name: 'Tecido / lona', icon: 'grid-3x3', blend: 0, opacity: 1,
+    params: [
+      { k: 'c1', t: 'color', v: '#6b6a4a', label: 'Fio 1' },
+      { k: 'c2', t: 'color', v: '#56553a', label: 'Fio 2' },
+      { k: 'freq', t: 'range', v: 120, min: 10, max: 600, step: 1, label: 'Densidade' },
+      { k: 'fiber', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Fibra' },
+      { k: 'seed', t: 'seed', v: 5, label: 'Semente' },
+    ],
+    body: `
+      vec3 an = abs(N); vec2 uv = an.x > an.y && an.x > an.z ? P.yz : an.y > an.z ? P.xz : P.xy;
+      vec2 f = uv*p_freq; vec2 c = fract(f);
+      float a = step(0.5, fract(floor(f.x)*0.5 + floor(f.y)*0.5));
+      float t = a > 0.5 ? smoothstep(0.0, 0.3, c.y)*smoothstep(1.0, 0.7, c.y) : smoothstep(0.0, 0.3, c.x)*smoothstep(1.0, 0.7, c.x);
+      vec3 col = mix(p_c2, p_c1, a) * mix(0.75, 1.05, t);
+      col *= 1.0 + (fbm01(P*30.0 + SEED, 3)-0.5)*0.4*p_fiber;
+      return vec4(col, 1.0);`,
+  },
+  burn: {
+    name: 'Queimado / fogo', icon: 'flame', blend: 0, opacity: 1,
+    desc: 'Clique em "Adicionar foco" e depois no modelo: o fogo se espalha a partir dali (carvão, marrom, borda em brasa, fuligem). Também dá para pintar a máscara.',
+    params: [
+      { k: 'pts', t: 'points', v: [], label: 'Focos' },
+      { k: 'radius', t: 'range', v: 0.35, min: 0.02, max: 2, step: 0.01, label: 'Tamanho do fogo' },
+      { k: 'all', t: 'range', v: 0, min: 0, max: 1, step: 0.01, label: 'Queimar tudo' },
+      { k: 'noise', t: 'range', v: 0.6, min: 0, max: 2, step: 0.01, label: 'Irregularidade' },
+      { k: 'scale', t: 'range', v: 4, min: 0.5, max: 20, step: 0.1, label: 'Escala do ruído' },
+      { k: 'char', t: 'color', v: '#0e0c0b', label: 'Carvão' },
+      { k: 'brown', t: 'color', v: '#3d2416', label: 'Queimado' },
+      { k: 'ember', t: 'color', v: '#ff6a1f', label: 'Brasa' },
+      { k: 'emberA', t: 'range', v: 0.6, min: 0, max: 1, step: 0.01, label: 'Brilho da brasa' },
+      { k: 'soot', t: 'range', v: 0.6, min: 0, max: 1, step: 0.01, label: 'Fuligem em volta' },
+      { k: 'seed', t: 'seed', v: 9, label: 'Semente' },
+    ],
+    actions: [{ id: 'addpt', label: 'Adicionar foco (clique no modelo)', icon: 'flame' }, { id: 'clearpts', label: 'Limpar focos', icon: 'x' }],
+    body: `
+      float heat = p_all;
+      float nz = (fbm(P*p_scale + SEED, 5))*p_noise*0.5;
+      for(int i=0;i<16;i++){ if(float(i) >= p_ptsN) break; vec4 o = p_pts[i]; float d = length(P - o.xyz) / (o.w*p_radius*2.0 + 1e-4); heat = max(heat, 1.0 - d); }
+      heat += nz + (1.0-AO)*0.1;
+      float charM = smoothstep(0.55, 0.6, heat);
+      float brownM = smoothstep(0.3, 0.38, heat);
+      float edge = smoothstep(0.26, 0.33, heat) * (1.0 - smoothstep(0.36, 0.45, heat));
+      float sootM = smoothstep(0.0, 0.3, heat) * p_soot;
+      vec3 col = mix(p_brown, p_char, charM);
+      col *= 0.8 + 0.4*voronoi(P*p_scale*6.0 + SEED).x;
+      float crack = smoothstep(0.08, 0.0, voronoi(P*p_scale*3.0 + SEED*2.0).x) * charM;
+      col = mix(col, p_ember, crack*p_emberA*0.8);
+      col = mix(col, p_ember, edge*p_emberA);
+      float a = max(brownM, max(edge*p_emberA, sootM*0.65));
+      vec3 sootC = vec3(0.05,0.045,0.04);
+      col = brownM > 0.01 || edge*p_emberA > 0.05 ? col : sootC;
+      return vec4(col, clamp(a, 0.0, 1.0));`,
+  },
   dust: {
     name: 'Poeira', icon: 'wind', blend: 0, opacity: 0.8,
     params: [
@@ -307,11 +466,11 @@ export const GENERATORS = {
   },
 };
 
-export const GEN_ORDER = ['light', 'hdr', 'metal', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
+export const GEN_ORDER = ['light', 'hdr', 'metal', 'burn', 'peel', 'camo', 'wood', 'fabric', 'moss', 'snow', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
 
 export function defaultParams(type) {
   const g = GENERATORS[type]; const o = {};
-  for (const p of [...g.params, ...(g.extra || [])]) o[p.k] = p.v;
+  for (const p of [...g.params, ...(g.extra || [])]) o[p.k] = Array.isArray(p.v) ? structuredClone(p.v) : p.v;
   return o;
 }
 
@@ -325,9 +484,9 @@ export function generatorMaterial(type) {
   if (cache[type]) return cache[type];
   const g = GENERATORS[type];
   const all = [...g.params, ...(g.extra || [])];
-  const decl = all.map((p) => `uniform ${p.t === 'color' ? 'vec3' : p.t === 'env' ? 'sampler2D' : 'float'} p_${p.k};`).join('\n');
+  const decl = all.map((p) => p.t === 'points' ? `uniform vec4 p_${p.k}[16]; uniform float p_${p.k}N;` : `uniform ${p.t === 'color' ? 'vec3' : p.t === 'env' ? 'sampler2D' : 'float'} p_${p.k};`).join('\n');
   const uniforms = { uAO: { value: null }, uEdge: { value: null } };
-  for (const p of all) uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : p.t === 'env' ? null : 0 };
+  for (const p of all) { if (p.t === 'points') { uniforms['p_' + p.k] = { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }; uniforms['p_' + p.k + 'N'] = { value: 0 }; } else uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : p.t === 'env' ? null : 0 }; }
   const mat = new THREE.ShaderMaterial({
     vertexShader: UV_VERT,
     fragmentShader: `
@@ -357,7 +516,8 @@ export function applyParams(mat, type, params, layer) {
   const g = GENERATORS[type];
   for (const p of [...g.params, ...(g.extra || [])]) {
     const v = params[p.k] ?? p.v;
-    if (p.t === 'env') mat.uniforms['p_' + p.k].value = (v === 'custom' && layer?.envTex) ? layer.envTex : envTexture(v === 'custom' ? 'studio' : v);
+    if (p.t === 'points') { const arr = (v || []).slice(0, 16); arr.forEach((q, i) => mat.uniforms['p_' + p.k].value[i].set(q[0], q[1], q[2], q[3] ?? 1)); mat.uniforms['p_' + p.k + 'N'].value = arr.length; }
+    else if (p.t === 'env') mat.uniforms['p_' + p.k].value = (v === 'custom' && layer?.envTex) ? layer.envTex : envTexture(v === 'custom' ? 'studio' : v);
     else if (p.t === 'color') mat.uniforms['p_' + p.k].value.copy(hexToVec3(v));
     else mat.uniforms['p_' + p.k].value = +v;
   }

@@ -1,0 +1,63 @@
+import { kvGet, kvSet } from './storage.js';
+
+// Smart materials: a stack of procedural layers applied as one group (masked to the selection if any).
+// Each item: { type: 'gen'|'adjust', gen|adj, name?, params?, blend?, opacity?, mask? }
+export const SMART_MATERIALS = [
+  { id: 'rusty-mil', name: 'Metal militar enferrujado', icon: 'shield', items: [
+    { type: 'gen', gen: 'fill', name: 'Pintura verde', params: { color: '#4b5238' } },
+    { type: 'gen', gen: 'grunge', params: { color: '#2e3322', amount: 0.45, scale: 6 }, opacity: 0.5 },
+    { type: 'gen', gen: 'edgewear', params: { color: '#9aa0a3', width: 0.22 } },
+    { type: 'gen', gen: 'dirt', params: { amount: 0.4 } },
+    { type: 'gen', gen: 'rust', params: { amount: 0.22 } },
+  ] },
+  { id: 'chipped-red', name: 'Metal pintado lascado', icon: 'paint-bucket', items: [
+    { type: 'gen', gen: 'hdr', name: 'Metal por baixo', params: { env: 'industrial', tint: '#b7bcc2', blur: 0.35 } },
+    { type: 'gen', gen: 'fill', name: 'Tinta vermelha', params: { color: '#7a2219' } },
+    { type: 'gen', gen: 'peel', params: { amount: 0.25, under: '#8f959b', rim: '#c9503c' } },
+    { type: 'gen', gen: 'edgewear', params: { color: '#c4c7ca', width: 0.15 } },
+    { type: 'gen', gen: 'dirt', params: { amount: 0.3 } },
+  ] },
+  { id: 'brushed-steel', name: 'Aço escovado', icon: 'gem', items: [
+    { type: 'gen', gen: 'hdr', params: { env: 'studio', tint: '#c8ced6', blur: 0.3 } },
+    { type: 'gen', gen: 'metal', params: { streaks: 1.2 }, opacity: 0.45, blend: 4 },
+    { type: 'gen', gen: 'scratches', params: { density: 0.35 }, opacity: 0.6 },
+  ] },
+  { id: 'gold', name: 'Latão / ouro', icon: 'crown', items: [
+    { type: 'gen', gen: 'hdr', params: { env: 'desert', tint: '#d8a945', blur: 0.2, exposure: 1.3 } },
+    { type: 'gen', gen: 'dirt', params: { color: '#3b2a12', amount: 0.3 }, opacity: 0.7 },
+  ] },
+  { id: 'crate-wood', name: 'Madeira de caixote', icon: 'trees', items: [
+    { type: 'gen', gen: 'wood', params: { planks: 6 } },
+    { type: 'gen', gen: 'edges', params: { width: 0.1 }, opacity: 0.6 },
+    { type: 'gen', gen: 'dirt', params: { amount: 0.35 } },
+  ] },
+  { id: 'canvas', name: 'Lona militar', icon: 'grid-3x3', items: [
+    { type: 'gen', gen: 'fabric' },
+    { type: 'gen', gen: 'dirt', params: { amount: 0.35, color: '#3a3324' } },
+    { type: 'gen', gen: 'dust', params: { amount: 0.3 } },
+  ] },
+  { id: 'camo-wood', name: 'Camuflagem gasta', icon: 'trees', items: [
+    { type: 'gen', gen: 'camo' },
+    { type: 'gen', gen: 'edgewear', params: { color: '#7d7a6c', width: 0.18 } },
+    { type: 'gen', gen: 'dirt', params: { amount: 0.3 } },
+  ] },
+  { id: 'concrete', name: 'Concreto', icon: 'brick-wall', items: [
+    { type: 'gen', gen: 'fill', params: { color: '#8a8780' } },
+    { type: 'gen', gen: 'grunge', params: { type: 3, amount: 0.6, scale: 8 }, opacity: 0.5 },
+    { type: 'gen', gen: 'grunge', params: { type: 1, amount: 0.35, scale: 3 }, opacity: 0.5 },
+    { type: 'gen', gen: 'dirt', params: { amount: 0.4 } },
+    { type: 'gen', gen: 'moss', params: { amount: 0.15 } },
+  ] },
+  { id: 'old-plastic', name: 'Plástico velho', icon: 'box', items: [
+    { type: 'gen', gen: 'fill', params: { color: '#2b2d30' } },
+    { type: 'gen', gen: 'scratches', params: { color: '#6d7074', density: 0.4 } },
+    { type: 'gen', gen: 'dust', params: { amount: 0.35 } },
+  ] },
+  { id: 'burnt', name: 'Queimado', icon: 'flame', items: [
+    { type: 'gen', gen: 'burn', params: { all: 0.45 } },
+  ] },
+];
+
+export async function userMaterials() { try { return (await kvGet('smartmats')) || []; } catch { return []; } }
+export async function saveUserMaterial(m) { const list = await userMaterials(); list.push(m); await kvSet('smartmats', list); }
+export async function deleteUserMaterial(id) { const list = (await userMaterials()).filter((m) => m.id !== id); await kvSet('smartmats', list); }
