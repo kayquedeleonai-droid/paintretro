@@ -5,6 +5,9 @@ import { BRUSH_PRESETS, brushPreview, registerCustomAlpha } from '../engine/brus
 import { GENERATORS, GEN_ORDER } from '../engine/generators.js';
 import { BLEND_MODES } from '../engine/glsl.js';
 import { ENV_PRESETS } from '../engine/env.js';
+import { ADJUSTMENTS, ADJ_ORDER } from '../engine/adjust.js';
+import { textPanel } from './text.js';
+import { brushColorCanvas, brushCanvas } from '../engine/brushes.js';
 
 const LOGO = `<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="6" fill="#12191c" stroke="#24363b"/><rect x="6" y="13" width="3" height="5" fill="#1b9fbf"/><rect x="9" y="10" width="3" height="8" fill="#38c6d6"/><rect x="12" y="7" width="3" height="11" fill="#6fe8de"/><rect x="15" y="5" width="3" height="3" fill="#d4fff9"/></svg>`;
 
@@ -48,7 +51,8 @@ export function buildUI(A) {
   // ================= TOOLBAR =================
   const tools = [
     ['brush', 'paintbrush', 'Pincel|B'], ['eraser', 'eraser', 'Borracha|E'], ['fill', 'paint-bucket', 'Balde: preenche a peça clicada (Shift: seleção)|G'],
-    ['picker', 'pipette', 'Conta-gotas|I'], ['select', 'mouse-pointer-click', 'Selecionar / isolar peças (duplo clique isola)|Q'],
+    ['stamp', 'sticker', 'Carimbo/Decal: clique e arraste (tamanho + rotação)|K'], ['clone', 'stamp', 'Clonar (Alt+clique = origem)|S'], ['blur', 'droplet', 'Desfocar/suavizar pintura|R'],
+    ['gradient', 'blend', 'Gradiente (cor 1 → cor 2)|D'], ['picker', 'pipette', 'Conta-gotas|I'], ['select', 'mouse-pointer-click', 'Selecionar / isolar peças (duplo clique isola)|Q'],
   ];
   const toolBtns = {};
   const symB = ib('flip-horizontal-2', 'Simetria no eixo X|M', () => { A.S.sym = !A.S.sym; U.refreshTools(); });
@@ -57,12 +61,13 @@ export function buildUI(A) {
   const c2 = h('div.c.c2', { tip: 'Cor secundária|X troca', onclick: () => A.swapColors() });
   const toolbar = h('nav.toolbar', {},
     tools.map(([id, ic, tip]) => (toolBtns[id] = ib(ic, tip, () => A.setTool(id)))),
+    ib('type', 'Texto projetado|T', () => { A.setTool('stamp'); U.setLeftTab('text'); }),
     h('hr'), symB, restrictB, h('hr'),
     h('div.swatches', {}, c2, c1),
     ib('arrow-left-right', 'Trocar cores|X', () => A.swapColors(), { class: 'sm' }));
 
   // ================= LEFT PANEL =================
-  const leftTabs = [['brush', 'paintbrush', 'Pincel'], ['gen', 'sparkles', 'Geradores'], ['parts', 'boxes', 'Peças'], ['out', 'gamepad-2', 'Saída']];
+  const leftTabs = [['brush', 'paintbrush', 'Pincel'], ['text', 'type', 'Texto'], ['gen', 'sparkles', 'Geradores'], ['parts', 'boxes', 'Peças'], ['out', 'gamepad-2', 'Saída']];
   const tabBtns = {}; const tabBodies = {};
   const leftBody = h('div.scroll');
   const left = h('aside.leftpanel', {}, h('div.tabs', {}, leftTabs.map(([id, ic, label]) => (tabBtns[id] = h('button.tab', { onclick: () => U.setLeftTab(id) }, icon(ic), label)))), leftBody);
@@ -130,6 +135,9 @@ export function buildUI(A) {
   };
   U.refreshBrush = () => { if (A.S.leftTab === 'brush' && leftBody.isConnected) U.setLeftTab('brush'); };
   U.refreshBrushValues = () => { for (const [k, s] of Object.entries(brushSliders)) if (s.isConnected) s.set(A.S.brush[k]); A.brushChanged(); };
+
+  // ---- text tab ----
+  tabBodies.text = () => textPanel(A, (canvas, silent) => A.useStamp(canvas, 'text', silent));
 
   // ---- generators tab ----
   tabBodies.gen = () => h('div', {},
@@ -234,7 +242,38 @@ export function buildUI(A) {
     ib('focus', 'Isolar selecionadas|Shift+H', () => A.model && A.isolateSelected()),
     h('div.sep'),
     ib('layout-panel-left', 'Mostrar/esconder painéis|Tab', () => { app.classList.toggle('zen'); A.viewport.resize(); }));
-  viewEl.append(labels.l3, labels.l2, divider, empty, drop, prog, cursorIn, cursor, vtools);
+  const toolOpts = h('div.toolopts');
+  const dragPrev = h('canvas.dragprev'); const dragSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); dragSvg.setAttribute('class', 'dragsvg');
+  viewEl.append(labels.l3, labels.l2, divider, empty, drop, prog, cursorIn, cursor, vtools, toolOpts, dragPrev, dragSvg);
+  U.showDragPreview = (d) => {
+    dragPrev.style.display = 'none'; dragSvg.style.display = 'none';
+    if (!d) return;
+    const r = d.reg.r; const X = (x) => r.x + x, Y = (gy) => r.h - gy;
+    const dx = d.x1 - d.x0, dy = d.y1 - d.y0; const len = Math.hypot(dx, dy);
+    if (d.tool === 'stamp') {
+      const src = brushColorCanvas(A.S.brush.alpha) || brushCanvas(A.S.brush.alpha); if (!src || len < 4) return;
+      if (dragPrev._src !== src) { dragPrev.width = 256; dragPrev.height = 256; const c = dragPrev.getContext('2d'); c.clearRect(0, 0, 256, 256); c.drawImage(src, 0, 0, 256, 256); dragPrev._src = src; }
+      dragPrev.style.display = 'block'; dragPrev.style.width = dragPrev.style.height = len * 2 + 'px';
+      dragPrev.style.left = X(d.x0) + 'px'; dragPrev.style.top = Y(d.y0) + 'px';
+      dragPrev.style.transform = `translate(-50%,-50%) rotate(${-Math.atan2(dy, dx)}rad)`;
+    } else {
+      dragSvg.style.display = 'block';
+      dragSvg.innerHTML = `<line x1="${X(d.x0)}" y1="${Y(d.y0)}" x2="${X(d.x1)}" y2="${Y(d.y1)}" stroke="#5ee6d9" stroke-width="2" stroke-dasharray="6 4"/><circle cx="${X(d.x0)}" cy="${Y(d.y0)}" r="6" fill="${A.S.color}" stroke="#fff"/><circle cx="${X(d.x1)}" cy="${Y(d.y1)}" r="6" fill="${A.S.color2}" stroke="#fff"/>` + (A.S.gradRadial ? `<circle cx="${X(d.x0)}" cy="${Y(d.y0)}" r="${len}" fill="none" stroke="#5ee6d9" stroke-dasharray="4 4"/>` : '');
+    }
+  };
+  U.refreshToolOpts = () => {
+    toolOpts.innerHTML = ''; const t = A.S.tool; const B = A.S.brush;
+    const add = (...els) => toolOpts.append(...els);
+    if (t === 'fill') add(h('span.tl', {}, 'Preencher'), seg([['Peça', 0, 'box'], ['Ilha UV', 2, 'square-dashed-mouse-pointer'], ['Face', 3, 'triangle'], ['Material', 4, 'layers-2'], ['Seleção', 1, 'scan-eye']], A.S.fillMode, (v) => { A.S.fillMode = v; }));
+    else if (t === 'gradient') add(h('span.tl', {}, 'Gradiente'), seg([['Linear', 0, 'move-right'], ['Radial', 1, 'circle-dot']], A.S.gradRadial ? 1 : 0, (v) => { A.S.gradRadial = !!v; }), h('span.tl', {}, 'cor 1 → cor 2'));
+    else if (t === 'blur') add(h('span.tl', {}, 'Força'), slider({ label: 'Raio', min: 1, max: 12, step: 1, value: A.S.blurR, onInput: (v) => { A.S.blurR = v; } }));
+    else if (t === 'clone') add(h('span.tl', {}, A.cloneSrc ? 'Origem definida · pinte para clonar' : 'Alt+clique para definir a origem'));
+    else if (t === 'stamp') add(h('span.tl', {}, 'Carimbo'), seg([['Tela', 'screen', 'monitor'], ['Superfície', 'surface', 'layers-3']], B.projection || 'screen', (v) => { B.projection = v; A.brushChanged(); }),
+      toggle('Tingir com a cor', !!B.tint, (v) => { B.tint = v; }, 'droplet'), h('span.tl', {}, 'arraste: tamanho + rotação'));
+    else if (t === 'brush' || t === 'eraser') add(seg([['Tela', 'screen', 'monitor', 'Projeção da tela'], ['Superfície', 'surface', 'layers-3', 'Segue a face']], B.projection || 'screen', (v) => { B.projection = v; A.brushChanged(); U.refreshBrush(); }),
+      seg([['Tudo', 0], ['Quinas', 1], ['Cavid.', 2], ['Topo', 3]], B.smart || 0, (v) => { B.smart = v; A.brushChanged(); U.refreshBrush(); }));
+    toolOpts.style.display = toolOpts.childNodes.length && A.model ? 'flex' : 'none';
+  };
   U.viewEl = viewEl; U.cursor = cursor; U.cursorIn = cursorIn; U.drop = drop;
   U.progress = (t, p) => {
     if (!t) { prog.classList.remove('show'); return; }
@@ -250,6 +289,9 @@ export function buildUI(A) {
       ib('plus', 'Nova camada de pintura|Ctrl+Shift+N', () => A.addLayer('paint'), { class: 'sm' }),
       ib('sparkles', 'Adicionar gerador', addGenMenu, { class: 'sm' }),
       ib('paint-bucket', 'Camada de cor sólida', () => A.addLayer('gen', 'fill', { params: { color: A.S.color } }), { class: 'sm' }),
+      ib('folder-plus', 'Novo grupo (pasta)', () => A.addGroup(false), { class: 'sm' }),
+      ib('sliders-horizontal', 'Camada de ajuste', (e) => menu(e.currentTarget, ADJ_ORDER.map((k) => ({ icon: ADJUSTMENTS[k].icon, label: ADJUSTMENTS[k].name, run: () => A.addLayer('adjust', null, { adjType: k }) }))), { class: 'sm' }),
+      ib('package', 'Smart materials', (e) => A.smartMenu?.(e.currentTarget), { class: 'sm' }),
       ib('image-plus', 'Importar imagem como camada', () => A.importImageLayer(), { class: 'sm' })),
     layersEl,
     h('div.lfoot', {},
@@ -269,26 +311,34 @@ export function buildUI(A) {
     layersEl.innerHTML = '';
     const T = A.tex;
     if (!T.layers.length) { layersEl.append(h('div.hint', { style: { padding: '10px' } }, 'Nenhuma camada.')); U.refreshProps(); return; }
+    const hiddenByCollapse = (L) => { let p = L.parent; while (p != null) { const G = T.layers.find((l) => l.id === p); if (!G) break; if (G.collapsed) return true; p = G.parent; } return false; };
     [...T.layers].reverse().forEach((L) => {
-      const on = L.id === T.activeId;
-      const tc = thumbs.get(L.id + 'c') || h('canvas', { width: 40, height: 40 }); thumbs.set(L.id + 'c', tc);
-      const thumb = h('div.thumb' + (on && !T.editMask ? '.sel' : ''), { tip: L.type === 'gen' ? 'Gerador' : 'Conteúdo', onclick: (e) => { e.stopPropagation(); T.activeId = L.id; T.editMask = false; U.refreshLayers(); } }, tc, L.type === 'gen' ? h('div.badge', {}, icon(GENERATORS[L.genType].icon)) : null);
+      if (hiddenByCollapse(L)) return;
+      const on = L.id === T.activeId; const depth = T.depthOf(L);
+      let thumb;
+      if (L.content) {
+        const tc = thumbs.get(L.id + 'c') || h('canvas', { width: 40, height: 40 }); thumbs.set(L.id + 'c', tc);
+        thumb = h('div.thumb' + (on && !T.editMask ? '.sel' : ''), { tip: L.type === 'gen' ? 'Gerador' : 'Conteúdo', onclick: (e) => { e.stopPropagation(); T.activeId = L.id; T.editMask = false; U.refreshLayers(); } }, tc, L.type === 'gen' ? h('div.badge', {}, icon(GENERATORS[L.genType].icon)) : null);
+      } else {
+        thumb = h('div.thumb.ico' + (on && !T.editMask ? '.sel' : ''), { tip: L.type === 'group' ? 'Grupo' : 'Ajuste' }, icon(L.type === 'group' ? (L.collapsed ? 'folder' : 'folder-open') : ADJUSTMENTS[L.adjType]?.icon || 'sliders-horizontal'));
+      }
       let maskThumb = null;
       if (L.mask) {
         const mc = thumbs.get(L.id + 'm') || h('canvas', { width: 40, height: 40 }); thumbs.set(L.id + 'm', mc);
-        maskThumb = h('div.thumb' + (on && T.editMask ? '.sel' : ''), { tip: 'Máscara (clique para pintar nela)', onclick: (e) => { e.stopPropagation(); T.activeId = L.id; T.editMask = true; U.refreshLayers(); } }, mc);
+        maskThumb = h('div.thumb' + (on && (T.editMask || L.type !== 'paint') ? '.sel' : ''), { tip: 'Máscara (clique para pintar nela)', onclick: (e) => { e.stopPropagation(); T.activeId = L.id; T.editMask = true; U.refreshLayers(); } }, mc);
       }
       const nm = h('div.nm', {}, L.name);
       nm.addEventListener('dblclick', (e) => {
         e.stopPropagation(); const inp = h('input', { value: L.name }); nm.innerHTML = ''; nm.append(inp); inp.focus(); inp.select();
-        const done = () => { const v = inp.value.trim(); if (v) L.name = v; U.refreshLayers(); };
+        const done = () => { const v = inp.value.trim(); if (v) L.name = v; U.refreshLayers(); A.dirtyDoc(); };
         inp.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') inp.blur(); if (ev.key === 'Escape') { inp.value = L.name; inp.blur(); } });
         inp.addEventListener('blur', done);
       });
-      const blendName = BLEND_MODES.find((b) => b[1] === L.blend)?.[0] || 'Normal';
-      const row = h('div.layer' + (on ? '.on' : '') + (L.visible ? '' : '.hid'), { draggable: 'true', onclick: () => { T.activeId = L.id; if (!L.mask) T.editMask = false; U.refreshLayers(); } },
+      const blendName = L.type === 'adjust' ? 'Ajuste' : (BLEND_MODES.find((b) => b[1] === L.blend)?.[0] || 'Normal');
+      const chev = L.type === 'group' ? h('div.chev', { onclick: (e) => { e.stopPropagation(); L.collapsed = !L.collapsed; U.refreshLayers(); } }, icon(L.collapsed ? 'chevron-right' : 'chevron-down')) : null;
+      const row = h('div.layer' + (on ? '.on' : '') + (L.visible ? '' : '.hid') + (depth === 1 ? '.child' : depth >= 2 ? '.child2' : ''), { draggable: 'true', onclick: () => { T.activeId = L.id; if (!L.mask) T.editMask = false; U.refreshLayers(); } },
         ib(L.visible ? 'eye' : 'eye-off', 'Mostrar/esconder', (e) => { e.stopPropagation(); A.setLayerProp(L, 'visible', !L.visible, L.visible); }, { class: 'sm eye' }),
-        thumb, maskThumb,
+        chev, thumb, maskThumb,
         h('div.meta', {}, nm, h('div.sub', {}, h('span', {}, blendName), h('span', {}, Math.round(L.opacity * 100) + '%'), on && T.editMask ? h('span', { style: { color: 'var(--acc)' } }, '· máscara') : null)));
       row.addEventListener('contextmenu', (e) => { e.preventDefault(); T.activeId = L.id; U.refreshLayers(); layerMenu(row, L); });
       row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/layer', String(L.id)); e.dataTransfer.effectAllowed = 'move'; });
@@ -297,8 +347,7 @@ export function buildUI(A) {
       row.addEventListener('drop', (e) => {
         e.preventDefault(); e.stopPropagation(); row.classList.remove('dragover');
         const id = +e.dataTransfer.getData('text/layer'); const src = T.layers.find((l) => l.id === id); if (!src || src === L) return;
-        const target = T.layers.indexOf(L); const from = T.layers.indexOf(src);
-        A.moveLayer(src, from < target ? target : target + 1 > T.layers.length - 1 ? T.layers.length - 1 : target + 1);
+        A.dropLayer(src, L);
       });
       layersEl.append(row);
     });
@@ -307,6 +356,9 @@ export function buildUI(A) {
   };
   const layerMenu = (anchor, L) => menu(anchor, [
     { icon: 'copy', label: 'Duplicar', run: () => A.duplicateLayer(L) },
+    { icon: 'folder-plus', label: 'Colocar num grupo novo', run: () => A.addGroup(true) },
+    ...(L.parent != null ? [{ icon: 'folder-output', label: 'Tirar do grupo', run: () => A.ungroupLayer(L) }] : []),
+    ...(L.type === 'group' ? [{ icon: 'package', label: 'Salvar grupo como smart material', run: () => A.saveSmartMaterial?.(L) }] : []),
     { icon: 'paint-bucket', label: 'Preencher com a cor', run: () => A.fillLayer(false) },
     { icon: 'scan-eye', label: 'Preencher só peças selecionadas', run: () => A.fillLayer(true) },
     { icon: 'eraser', label: 'Limpar camada', run: () => A.fillLayer(false, true) },
@@ -321,7 +373,7 @@ export function buildUI(A) {
     for (const L of A.tex.layers) {
       if (L._thumbRev === L.rev && !L._thumbForce) continue;
       L._thumbRev = L.rev;
-      const tc = thumbs.get(L.id + 'c'); if (tc) { const c = A.tex.thumbnail(L, 'content'); const x = tc.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, 40, 40); }
+      const tc = thumbs.get(L.id + 'c'); if (tc && L.content) { const c = A.tex.thumbnail(L, 'content'); const x = tc.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, 40, 40); }
       const mc = thumbs.get(L.id + 'm'); if (mc && L.mask) { const c = A.tex.thumbnail(L, 'mask'); const x = mc.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, 40, 40); }
     }
   };
@@ -330,24 +382,24 @@ export function buildUI(A) {
     propsEl.innerHTML = '';
     const L = A.tex.active;
     if (!L) { propsEl.append(h('div.sec', {}, h('div.hint', {}, 'Selecione uma camada.'))); return; }
-    const g = L.type === 'gen' ? GENERATORS[L.genType] : null;
+    const g = L.type === 'gen' ? GENERATORS[L.genType] : L.type === 'adjust' ? ADJUSTMENTS[L.adjType] : null;
     const sec = h('div.sec', {},
       h('div.title', {}, h('div.gi', {}, icon(g ? g.icon : 'paintbrush')), h('b', {}, L.name)),
-      h('div.row', {}, h('span.lbl', {}, 'Mesclagem'), select(BLEND_MODES, L.blend, (v) => A.setLayerProp(L, 'blend', v, L.blend))),
+      L.type === 'adjust' ? null : h('div.row', {}, h('span.lbl', {}, 'Mesclagem'), select(BLEND_MODES, L.blend, (v) => A.setLayerProp(L, 'blend', v, L.blend))),
       slider({ label: 'Opacidade', icon: 'contrast', min: 0, max: 1, step: 0.01, value: L.opacity, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { L.opacity = v; A.tex.dirty = true; }, onCommit: (v, s) => { A.setLayerProp(L, 'opacity', v, s); U.refreshLayers(); } }));
     propsEl.append(sec);
-    if (L.mask || L.type === 'gen') {
+    if (L.mask || L.type !== 'paint') {
       propsEl.append(h('div.sec', {}, h('div.sec-h', {}, icon('square-split-horizontal'), 'Máscara'),
         L.mask ? h('div', {},
-          L.type === 'gen' ? h('div.hint', { style: { marginBottom: '8px' } }, 'Pincel revela o efeito, borracha esconde (a pintura vai para a máscara).') : h('div.field', {}, seg([['Pintar no conteúdo', 0, 'paintbrush'], ['Pintar na máscara', 1, 'square-split-horizontal']], A.tex.editMask ? 1 : 0, (v) => { A.tex.editMask = !!v; U.refreshLayers(); })),
+          L.type !== 'paint' ? h('div.hint', { style: { marginBottom: '8px' } }, 'Pincel revela o efeito, borracha esconde (a pintura vai para a máscara).') : h('div.field', {}, seg([['Pintar no conteúdo', 0, 'paintbrush'], ['Pintar na máscara', 1, 'square-split-horizontal']], A.tex.editMask ? 1 : 0, (v) => { A.tex.editMask = !!v; U.refreshLayers(); })),
           h('div.chips', {},
             h('button.chip', { onclick: () => { A.tex.editMask = true; A.fillLayer(false, false); } }, icon('square'), 'Tudo branco'),
             h('button.chip', { onclick: () => { A.tex.editMask = true; A.fillLayer(false, true); } }, icon('square-dashed'), 'Tudo preto'),
             h('button.chip', { onclick: () => A.removeMask(L) }, icon('x'), 'Remover')))
-          : h('div', {}, h('div.hint', { style: { marginBottom: '8px' } }, 'Sem máscara: o gerador cobre o modelo todo. Pintar nele cria uma máscara preta automaticamente.'),
+          : h('div', {}, h('div.hint', { style: { marginBottom: '8px' } }, 'Sem máscara: o efeito cobre o modelo todo. Pintar nele cria uma máscara preta automaticamente.'),
             h('div.chips', {}, h('button.chip', { onclick: () => A.addMask(0, L) }, icon('square-dashed'), 'Máscara preta'), h('button.chip', { onclick: () => A.addMask(1, L) }, icon('square'), 'Máscara branca')))));
     }
-    if (g) {
+    if (g && L.type !== 'group') {
       if (g.desc) sec.append(h('div.hint', { style: { margin: '6px 0 2px' } }, g.desc));
       const ps = h('div.sec', {}, h('div.sec-h', {}, icon('sliders-horizontal'), 'Parâmetros'));
       for (const p of g.params) {
@@ -412,7 +464,8 @@ export function buildUI(A) {
   U.refreshTools = () => {
     for (const [id, b] of Object.entries(toolBtns)) b.classList.toggle('on', A.S.tool === id);
     symB.classList.toggle('on', A.S.sym); restrictB.classList.toggle('on', A.S.restrict);
-    const hints = { brush: 'Pincel · Alt+arrastar gira · Ctrl+arrastar tamanho · Shift+clique linha reta', eraser: 'Borracha · ponta da caneta Wacom também apaga', fill: 'Balde · clique numa peça (Shift = peças selecionadas)', picker: 'Conta-gotas · clique para pegar a cor', select: 'Selecionar · Shift adiciona · duplo clique isola · H esconde' };
+    U.refreshToolOpts?.();
+    const hints = { stamp: 'Carimbo · clique e arraste: distância = tamanho, direção = rotação', clone: 'Clonar · Alt+clique define origem', blur: 'Desfocar · suaviza a pintura da camada', gradient: 'Gradiente · arraste da cor 1 até a cor 2', brush: 'Pincel · Alt+arrastar gira · Ctrl+arrastar tamanho · Shift+clique linha reta', eraser: 'Borracha · ponta da caneta Wacom também apaga', fill: 'Balde · clique numa peça (Shift = peças selecionadas)', picker: 'Conta-gotas · clique para pegar a cor', select: 'Selecionar · Shift adiciona · duplo clique isola · H esconde' };
     status.tool.textContent = hints[A.S.tool] || '';
   };
   U.refreshSwatches = () => { c1.style.background = A.S.color; c2.style.background = A.S.color2; };

@@ -280,3 +280,18 @@ input, select { font: inherit; color: inherit; }
 .savestate.dirty { color: #f0c36a; }
 .savestate.auto svg, .savestate.saved svg { color: var(--acc); }
 .savestate:empty { display: none; }
+
+.toolopts { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); display: none; align-items: center; gap: 8px; padding: 5px 8px; background: rgba(15,16,20,.88); border: 1px solid var(--line2); border-radius: 11px; backdrop-filter: blur(8px); z-index: 4; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+.toolopts .seg { background: transparent; border: 0; }
+.toolopts .seg button { padding: 0 8px; }
+.toolopts .tl { color: var(--tx2); font-size: 11px; white-space: nowrap; }
+.toolopts .sl { width: 160px; margin: 0; }
+.toolopts .toggle { padding: 0; font-size: 11px; }
+.dragprev { position: absolute; display: none; pointer-events: none; opacity: .7; z-index: 3; image-rendering: auto; }
+.dragsvg { position: absolute; inset: 0; width: 100%; height: 100%; display: none; pointer-events: none; z-index: 3; }
+.layer.child { margin-left: 14px; }
+.layer.child2 { margin-left: 28px; }
+.layer .chev { width: 18px; height: 18px; display: grid; place-items: center; color: var(--tx2); cursor: pointer; flex-shrink: 0; }
+.layer .chev svg { width: 13px; height: 13px; }
+.layer .thumb.ico { display: grid; place-items: center; color: var(--acc); background: var(--bg3); }
+.layer .thumb.ico svg { width: 17px; height: 17px; }

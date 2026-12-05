@@ -76,6 +76,7 @@ export function buildModel(root, { flipV = false, name = 'modelo' } = {}) {
   geo.setAttribute('uv', new THREE.BufferAttribute(U, 2));
   geo.setAttribute('partId', new THREE.BufferAttribute(topo.partOfVertex, 1));
   geo.setAttribute('meshId', new THREE.BufferAttribute(M, 1));
+  const isl = computeIslands(P, U); geo.setAttribute('islandId', new THREE.BufferAttribute(isl.ids, 1));
   const bary = new Float32Array(total * 3);
   for (let t = 0; t < total / 3; t++) { bary[t * 9] = 1; bary[t * 9 + 4] = 1; bary[t * 9 + 8] = 1; }
   geo.setAttribute('bary', new THREE.BufferAttribute(bary, 3));
@@ -90,9 +91,25 @@ export function buildModel(root, { flipV = false, name = 'modelo' } = {}) {
 
   const edgeGeo = buildEdgeInfluence(P, U, topo);
   return {
+    islands: isl.count,
     name, geometry: geo, edgeGeometry: edgeGeo, parts, meshes: pieces.map((p) => p.name),
     tris: total / 3, uvOutOfRange: uvOut > 0, sharpEdges: topo.sharpCount,
   };
+}
+
+// UV islands: triangles connected through vertices that share both position and UV.
+function computeIslands(P, U) {
+  const n = P.length / 3; const map = new Map(); const w = new Int32Array(n); let c = 0; const q = 1e5;
+  for (let i = 0; i < n; i++) {
+    const k = `${Math.round(P[i * 3] * q)},${Math.round(P[i * 3 + 1] * q)},${Math.round(P[i * 3 + 2] * q)},${Math.round(U[i * 2] * q)},${Math.round(U[i * 2 + 1] * q)}`;
+    let id = map.get(k); if (id === undefined) { id = c++; map.set(k, id); } w[i] = id;
+  }
+  const par = new Int32Array(c); for (let i = 0; i < c; i++) par[i] = i;
+  const f = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+  for (let t = 0; t < n / 3; t++) { const a = f(w[t * 3]); par[f(w[t * 3 + 1])] = a; par[f(w[t * 3 + 2])] = a; }
+  const rid = new Map(); const ids = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const r = f(w[i]); let id = rid.get(r); if (id === undefined) { id = rid.size; rid.set(r, id); } ids[i] = id; }
+  return { ids, count: rid.size };
 }
 
 // Weld by position, find connected parts and sharp (convex/concave) edges.

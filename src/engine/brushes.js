@@ -88,6 +88,82 @@ const makers = {
   },
 };
 
+// ---------- color stamps (RGBA): their own colors, alpha = shape ----------
+function rgbaCanvas() { const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d'); x.setTransform(K, 0, 0, K, 0, 0); return [c, x]; }
+function jagged(x, cx, cy, r, n, rough, rr) { x.beginPath(); for (let i = 0; i <= n; i++) { const a = i / n * Math.PI * 2; const d = r * (1 - rough / 2 + rr() * rough); const px = cx + Math.cos(a) * d, py = cy + Math.sin(a) * d; i ? x.lineTo(px, py) : x.moveTo(px, py); } x.closePath(); }
+const stampMakers = {
+  bullet() {
+    const [c, x] = rgbaCanvas(); const r = rng(61); const C = W / 2;
+    let g = x.createRadialGradient(C, C, 20, C, C, 120); g.addColorStop(0, 'rgba(20,16,12,.55)'); g.addColorStop(1, 'rgba(20,16,12,0)'); x.fillStyle = g; x.fillRect(0, 0, W, W);
+    x.fillStyle = '#b9b6ae'; jagged(x, C, C, 46, 28, 0.5, r); x.fill();
+    x.strokeStyle = 'rgba(40,34,28,.85)'; x.lineWidth = 2;
+    for (let i = 0; i < 7; i++) { const a = r() * 6.28; let px = C + Math.cos(a) * 30, py = C + Math.sin(a) * 30; x.beginPath(); x.moveTo(px, py); for (let k = 0; k < 4; k++) { px += Math.cos(a + (r() - 0.5)) * 14; py += Math.sin(a + (r() - 0.5)) * 14; x.lineTo(px, py); } x.stroke(); }
+    g = x.createRadialGradient(C - 4, C - 4, 2, C, C, 28); g.addColorStop(0, '#050404'); g.addColorStop(0.7, '#1c1712'); g.addColorStop(1, '#4b4339'); x.fillStyle = g; jagged(x, C, C, 26, 20, 0.35, r); x.fill();
+    return c;
+  },
+  rivet() {
+    const [c, x] = rgbaCanvas(); const C = W / 2;
+    x.fillStyle = 'rgba(0,0,0,.45)'; x.beginPath(); x.arc(C + 8, C + 10, 92, 0, 7); x.fill();
+    const g = x.createRadialGradient(C - 34, C - 34, 6, C, C, 96); g.addColorStop(0, '#f4f4f0'); g.addColorStop(0.35, '#a4a7a8'); g.addColorStop(0.85, '#4b4f53'); g.addColorStop(1, '#2a2c2f');
+    x.fillStyle = g; x.beginPath(); x.arc(C, C, 90, 0, 7); x.fill(); x.strokeStyle = '#1b1c1e'; x.lineWidth = 4; x.stroke();
+    return c;
+  },
+  bolt() {
+    const [c, x] = rgbaCanvas(); const C = W / 2;
+    const hex = (r) => { x.beginPath(); for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + Math.PI / 6; i ? x.lineTo(C + Math.cos(a) * r, C + Math.sin(a) * r) : x.moveTo(C + Math.cos(a) * r, C + Math.sin(a) * r); } x.closePath(); };
+    x.fillStyle = 'rgba(0,0,0,.5)'; x.save(); x.translate(8, 10); hex(100); x.fill(); x.restore();
+    let g = x.createLinearGradient(C - 90, C - 90, C + 90, C + 90); g.addColorStop(0, '#e6e8ea'); g.addColorStop(0.5, '#868b90'); g.addColorStop(1, '#33363a'); x.fillStyle = g; hex(98); x.fill();
+    g = x.createLinearGradient(C + 60, C + 60, C - 60, C - 60); g.addColorStop(0, '#c9ccd0'); g.addColorStop(1, '#5d6166'); x.fillStyle = g; hex(70); x.fill();
+    x.strokeStyle = '#1d1f22'; x.lineWidth = 4; hex(98); x.stroke();
+    return c;
+  },
+  weld() {
+    const [c, x] = rgbaCanvas(); const C = W / 2;
+    for (let i = 0; i < 9; i++) {
+      const px = 30 + i * 24; const g = x.createRadialGradient(px - 6, C - 10, 2, px, C, 30);
+      g.addColorStop(0, '#e9e4da'); g.addColorStop(0.5, '#8f877b'); g.addColorStop(1, '#3a332c'); x.fillStyle = g; x.beginPath(); x.ellipse(px, C, 26, 34, 0, 0, 7); x.fill();
+      x.strokeStyle = 'rgba(30,25,20,.7)'; x.lineWidth = 2; x.beginPath(); x.ellipse(px + 8, C, 18, 30, 0, -1.2, 1.2); x.stroke();
+    }
+    return c;
+  },
+  crack() {
+    const [c, x] = rgbaCanvas(); const r = rng(13); x.strokeStyle = '#120f0c'; x.lineCap = 'round';
+    const branch = (px, py, a, len, w) => { if (len < 6 || w < 0.6) return; x.lineWidth = w; x.beginPath(); x.moveTo(px, py); const nx = px + Math.cos(a) * len, ny = py + Math.sin(a) * len; x.lineTo(nx, ny); x.stroke(); branch(nx, ny, a + (r() - 0.5) * 0.9, len * 0.8, w * 0.8); if (r() > 0.5) branch(nx, ny, a + (r() - 0.5) * 2, len * 0.6, w * 0.6); };
+    for (let i = 0; i < 5; i++) branch(W / 2, W / 2, r() * 6.28, 26, 5);
+    return c;
+  },
+  blood() {
+    const [c, x] = rgbaCanvas(); const r = rng(29); const C = W / 2;
+    x.fillStyle = '#6e0c0c'; jagged(x, C, C, 54, 30, 0.6, r); x.fill();
+    for (let i = 0; i < 40; i++) { const a = r() * 6.28, d = 50 + Math.pow(r(), 1.5) * 70; x.fillStyle = r() > 0.5 ? '#7c1010' : '#5a0909'; x.beginPath(); x.arc(C + Math.cos(a) * d, C + Math.sin(a) * d, 2 + r() * 8, 0, 7); x.fill(); }
+    const g = x.createRadialGradient(C - 14, C - 14, 2, C, C, 50); g.addColorStop(0, 'rgba(170,40,40,.6)'); g.addColorStop(1, 'rgba(170,40,40,0)'); x.fillStyle = g; x.fillRect(0, 0, W, W);
+    return c;
+  },
+  scorch() {
+    const [c, x] = rgbaCanvas(); const r = rng(47); const C = W / 2;
+    for (let i = 0; i < 26; i++) { const a = r() * 6.28, d = r() * 50; const g = x.createRadialGradient(C + Math.cos(a) * d, C + Math.sin(a) * d, 0, C + Math.cos(a) * d, C + Math.sin(a) * d, 40 + r() * 40); g.addColorStop(0, 'rgba(10,8,6,.5)'); g.addColorStop(1, 'rgba(10,8,6,0)'); x.fillStyle = g; x.fillRect(0, 0, W, W); }
+    return c;
+  },
+};
+const rgbaCache = {};
+export function brushColorCanvas(id) {
+  if (rgbaCache[id]) return rgbaCache[id];
+  if (stampMakers[id]) rgbaCache[id] = stampMakers[id]();
+  return rgbaCache[id] || null;
+}
+// Register an RGBA canvas (text, Forge output, imported image) as a color stamp.
+export function registerStamp(id, rgba) {
+  const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d');
+  const sc = Math.min(S / rgba.width, S / rgba.height); const w = rgba.width * sc, hh = rgba.height * sc;
+  x.drawImage(rgba, (S - w) / 2, (S - hh) / 2, w, hh);
+  rgbaCache[id] = c; delete cache[id]; return c;
+}
+function alphaFromRGBA(rgba) {
+  const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d'); x.drawImage(rgba, 0, 0);
+  const d = x.getImageData(0, 0, S, S); for (let i = 0; i < d.data.length; i += 4) { const a = d.data[i + 3]; d.data[i] = d.data[i + 1] = d.data[i + 2] = a; d.data[i + 3] = 255; }
+  x.putImageData(d, 0, 0); return c;
+}
+
 // Presets: alpha + default dynamics. `round` uses the analytic round tip with hardness.
 export const BRUSH_PRESETS = [
   { id: 'round-hard', name: 'Redondo duro', alpha: 'round', hardness: 0.85, spacing: 0.08 },
@@ -105,12 +181,19 @@ export const BRUSH_PRESETS = [
   { id: 'rust', name: 'Mancha', alpha: 'rust', spacing: 0.35, angleJitter: 1, sizeJitter: 0.4, flow: 0.7 },
   { id: 'cloud', name: 'Nuvem', alpha: 'cloud', spacing: 0.2, angleJitter: 1, flow: 0.35 },
   { id: 'dots', name: 'Pontilhado', alpha: 'dots', spacing: 0.5, angleJitter: 0 },
+  { id: 'bullet', name: 'Tiro', alpha: 'bullet', spacing: 2, angleJitter: 1, sizeJitter: 0.25, image: true, projection: 'surface' },
+  { id: 'rivet', name: 'Rebite', alpha: 'rivet', spacing: 2.2, image: true, projection: 'surface' },
+  { id: 'bolt', name: 'Parafuso', alpha: 'bolt', spacing: 2.2, angleJitter: 0.2, image: true, projection: 'surface' },
+  { id: 'weld', name: 'Solda', alpha: 'weld', spacing: 0.35, angleMode: 1, image: true, projection: 'surface' },
+  { id: 'crack', name: 'Rachadura', alpha: 'crack', spacing: 1.5, angleJitter: 1, sizeJitter: 0.4, image: true, projection: 'surface' },
+  { id: 'blood', name: 'Sangue', alpha: 'blood', spacing: 1.2, angleJitter: 1, sizeJitter: 0.5, scatter: 0.4, image: true },
+  { id: 'scorch', name: 'Queimado', alpha: 'scorch', spacing: 0.5, angleJitter: 1, sizeJitter: 0.4, flow: 0.5, image: true },
 ];
 
 const cache = {};
 export function brushCanvas(alpha) {
   if (alpha === 'round') return null;
-  if (!cache[alpha]) cache[alpha] = makers[alpha] ? makers[alpha]() : makers.square();
+  if (!cache[alpha]) { const rgba = brushColorCanvas(alpha); cache[alpha] = rgba ? alphaFromRGBA(rgba) : makers[alpha] ? makers[alpha]() : makers.square(); }
   return cache[alpha];
 }
 export function registerCustomAlpha(id, img) {
@@ -123,6 +206,8 @@ export function registerCustomAlpha(id, img) {
 // Small preview stroke for the library grid.
 export function brushPreview(preset, w = 92, h = 40) {
   const c = document.createElement('canvas'); c.width = w * 2; c.height = h * 2; const x = c.getContext('2d');
+  const rgba = brushColorCanvas(preset.alpha);
+  if (rgba) { for (let i = 0; i < 3; i++) { const sz = h * 1.5; x.drawImage(rgba, 20 + i * (w * 2 - 40 - sz) / 2, h - sz / 2, sz, sz); } return c; }
   const a = brushCanvas(preset.alpha);
   const steps = 26; const r = rng(4);
   for (let i = 0; i <= steps; i++) {

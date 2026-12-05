@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { UV_VERT, PARTS_FN, NOISE } from './glsl.js';
-import { brushCanvas } from './brushes.js';
+import { brushCanvas, brushColorCanvas } from './brushes.js';
 
 const MAX_DABS = 24;
 export const WORLD_UNIT = 0.002; // brush "px" -> model units when size is fixed on the model
@@ -15,7 +15,18 @@ export class Painter {
     this.queue = [];
     this.brushTex = new THREE.Texture(); this.brushAlpha = null;
     const arr = () => { const a = []; for (let i = 0; i < MAX_DABS; i++) a.push(new THREE.Vector4()); return a; };
-    this.mat = new THREE.ShaderMaterial({
+    const uniforms = {
+        uParts: { value: null }, uMode: { value: 0 }, uVP: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() },
+        uVPSize: { value: new THREE.Vector2() }, uDepth: { value: null }, uNear: { value: 0.1 }, uFar: { value: 100 }, uOrtho: { value: false },
+        uAngleFade: { value: 0.15 }, uView2D: { value: new THREE.Vector4() }, uSym: { value: false }, uRestrict: { value: false }, uSurface: { value: false },
+        uCount: { value: 0 }, uDabA: { value: arr() }, uDabB: { value: arr() }, uDabW: { value: arr() }, uDabN: { value: arr() }, uDabT: { value: arr() },
+        uBrush: { value: this.brushTex }, uRound: { value: true }, uHard: { value: 0.8 }, uGrain: { value: 0 }, uGrainScale: { value: 20 },
+        uSmart: { value: 0 }, uSmartTh: { value: 0.5 }, uSmartSoft: { value: 0.1 }, uSmartInv: { value: false }, uAO: { value: null }, uEdge: { value: null },
+        uBrushRGB: { value: null }, uRelief: { value: 0 }, uLightDir: { value: new THREE.Vector3(-0.5, 0.7, 0.5).normalize() }, uRelColor: { value: new THREE.Vector3(1, 1, 1) },
+      };
+    this.uniforms = uniforms;
+    const make = (colorPass) => new THREE.ShaderMaterial({
+      defines: colorPass ? { COLOR_PASS: '' } : {},
       vertexShader: UV_VERT,
       fragmentShader: `
         ${PARTS_FN}
@@ -27,6 +38,7 @@ export class Painter {
         uniform vec4 uDabW[${MAX_DABS}]; uniform vec4 uDabN[${MAX_DABS}]; uniform vec4 uDabT[${MAX_DABS}];
         uniform sampler2D uBrush; uniform bool uRound; uniform float uHard; uniform float uGrain; uniform float uGrainScale;
         uniform int uSmart; uniform float uSmartTh; uniform float uSmartSoft; uniform bool uSmartInv; uniform sampler2D uAO; uniform sampler2D uEdge;
+        uniform sampler2D uBrushRGB; uniform float uRelief; uniform vec3 uLightDir; uniform vec3 uRelColor;
         varying vec3 vPos; varying vec3 vNrm; varying vec2 vUv; varying float vPart;
         float lin(float d){ float z = d*2.0-1.0; return uOrtho ? d : (2.0*uNear*uFar)/(uFar+uNear - z*(uFar-uNear)); }
         vec3 proj(vec3 p, vec3 n){
@@ -52,34 +64,63 @@ export class Painter {
           return texture2D(uBrush, q*0.5+0.5).r;
         }
         vec2 rot(vec2 d, float a, float round){ float c = cos(a), s = sin(a); vec2 r = vec2(c*d.x + s*d.y, -s*d.x + c*d.y); r.y /= max(round, 0.05); return r; }
-        vec2 accumScreen(vec2 sp, float w){
-          float R = 0.0, A = 0.0;
-          if(w <= 0.0) return vec2(0.0);
+        // RGBA stamp color; optional relief: brush texture alpha used as height, lit by uLightDir (in dab space)
+        vec3 stampColor(vec2 q, float ang){
+          vec2 uv = q*0.5+0.5; vec3 col = texture2D(uBrushRGB, uv).rgb;
+          if(uRelief > 0.0){
+            float e = 1.0/256.0;
+            float hx = texture2D(uBrush, uv + vec2(e,0.0)).g - texture2D(uBrush, uv - vec2(e,0.0)).g;
+            float hy = texture2D(uBrush, uv + vec2(0.0,e)).g - texture2D(uBrush, uv - vec2(0.0,e)).g;
+            vec3 n = normalize(vec3(-hx*uRelief*40.0, -hy*uRelief*40.0, 1.0));
+            float c = cos(ang), s = sin(ang); vec3 L = vec3(c*uLightDir.x + s*uLightDir.y, -s*uLightDir.x + c*uLightDir.y, uLightDir.z);
+            float d = dot(n, normalize(L)); col *= mix(1.0, 0.45 + 0.75*d, clamp(uRelief,0.0,1.0)); col += pow(max(d,0.0), 24.0)*0.35*uRelief;
+          }
+          return col * uRelColor;
+        }
+        vec4 accumScreen(vec2 sp, float w){
+          float R = 0.0, A = 0.0; vec4 C = vec4(0.0);
+          if(w <= 0.0) return vec4(0.0);
           for(int i=0;i<${MAX_DABS};i++){
             if(i>=uCount) break;
             vec2 q = rot(sp - uDabA[i].xy, uDabA[i].w, uDabB[i].z) / uDabA[i].z;
             float a = tip(q, uDabA[i].z) * w;
-            R = 1.0 - (1.0-R)*(1.0 - a*uDabB[i].x);
-            A = max(A, a*uDabB[i].y);
+            #ifdef COLOR_PASS
+              if(a > 0.0){ float aa = a*uDabB[i].x; C = vec4(stampColor(q, uDabA[i].w)*aa, aa) + C*(1.0-aa); }
+            #else
+              R = 1.0 - (1.0-R)*(1.0 - a*uDabB[i].x);
+              A = max(A, a*uDabB[i].y);
+            #endif
           }
-          return vec2(R, A);
+          #ifdef COLOR_PASS
+            return C;
+          #else
+            return vec4(R, A, 0.0, 0.0);
+          #endif
         }
-        vec2 accumSurface(vec3 p, vec3 n){
-          float R = 0.0, A = 0.0; n = normalize(n);
+        vec4 accumSurface(vec3 p, vec3 n){
+          float R = 0.0, A = 0.0; vec4 C = vec4(0.0); n = normalize(n);
           for(int i=0;i<${MAX_DABS};i++){
             if(i>=uCount) break;
-            vec3 C = uDabW[i].xyz; float rw = uDabW[i].w; vec3 N = uDabN[i].xyz; vec3 T = uDabT[i].xyz; vec3 B = cross(N, T);
-            vec3 d = p - C;
+            vec3 Cc = uDabW[i].xyz; float rw = uDabW[i].w; vec3 N = uDabN[i].xyz; vec3 T = uDabT[i].xyz; vec3 B = cross(N, T);
+            vec3 d = p - Cc;
             float hgt = dot(d, N);
             if(abs(hgt) > rw*0.9) continue;
             float f = dot(n, N);
             if(f <= 0.05) continue;
             vec2 q = rot(vec2(dot(d,T), dot(d,B)), uDabA[i].w, uDabB[i].z) / rw;
             float a = tip(q, uDabA[i].z) * smoothstep(0.05, 0.05 + uAngleFade, f) * (1.0 - smoothstep(rw*0.6, rw*0.9, abs(hgt)));
-            R = 1.0 - (1.0-R)*(1.0 - a*uDabB[i].x);
-            A = max(A, a*uDabB[i].y);
+            #ifdef COLOR_PASS
+              if(a > 0.0){ float aa = a*uDabB[i].x; C = vec4(stampColor(q, uDabA[i].w)*aa, aa) + C*(1.0-aa); }
+            #else
+              R = 1.0 - (1.0-R)*(1.0 - a*uDabB[i].x);
+              A = max(A, a*uDabB[i].y);
+            #endif
           }
-          return vec2(R, A);
+          #ifdef COLOR_PASS
+            return C;
+          #else
+            return vec4(R, A, 0.0, 0.0);
+          #endif
         }
         float smartMask(){
           if(uSmart == 0) return 1.0;
@@ -95,7 +136,7 @@ export class Painter {
           vec4 st = partState(vPart);
           if(st.r < 0.5) discard;
           if(uRestrict && st.g < 0.5) discard;
-          vec2 res;
+          vec4 res;
           if(uMode == 0){
             if(uSurface){
               res = accumSurface(vPos, vNrm);
@@ -110,7 +151,12 @@ export class Painter {
             res = accumScreen(sp, 1.0);
             if(uSym){ res = max(res, accumScreen(uView2D.xy + vec2(1.0-vUv.x, vUv.y)*uView2D.z, 1.0)); }
           }
-          res *= smartMask();
+          float sm = smartMask();
+          #ifdef COLOR_PASS
+            if(res.a <= 0.0) discard;
+            gl_FragColor = res * sm;
+          #else
+          res.xy *= sm;
           if(uGrain > 0.0){
             float g = fbm01(vPos*uGrainScale, 3);
             g = smoothstep(0.2, 0.8, g);
@@ -118,20 +164,17 @@ export class Painter {
           }
           if(res.x <= 0.0 && res.y <= 0.0) discard;
           gl_FragColor = vec4(res.x, res.x, res.x, res.y);
+          #endif
         }`,
-      uniforms: {
-        uParts: { value: null }, uMode: { value: 0 }, uVP: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() },
-        uVPSize: { value: new THREE.Vector2() }, uDepth: { value: null }, uNear: { value: 0.1 }, uFar: { value: 100 }, uOrtho: { value: false },
-        uAngleFade: { value: 0.15 }, uView2D: { value: new THREE.Vector4() }, uSym: { value: false }, uRestrict: { value: false }, uSurface: { value: false },
-        uCount: { value: 0 }, uDabA: { value: arr() }, uDabB: { value: arr() }, uDabW: { value: arr() }, uDabN: { value: arr() }, uDabT: { value: arr() },
-        uBrush: { value: this.brushTex }, uRound: { value: true }, uHard: { value: 0.8 }, uGrain: { value: 0 }, uGrainScale: { value: 20 },
-        uSmart: { value: 0 }, uSmartTh: { value: 0.5 }, uSmartSoft: { value: 0.1 }, uSmartInv: { value: false }, uAO: { value: null }, uEdge: { value: null },
-      },
+      uniforms,
       side: THREE.DoubleSide, depthTest: false, depthWrite: false,
       blending: THREE.CustomBlending,
       blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor,
       blendEquationAlpha: THREE.MaxEquation, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
+      ...(colorPass ? { blendDst: THREE.OneMinusSrcAlphaFactor, blendEquationAlpha: THREE.AddEquation, blendDstAlpha: THREE.OneMinusSrcAlphaFactor } : {}),
     });
+    this.mat = make(false);
+    this.colMat = make(true);
   }
 
   setBrush(brush) {
@@ -143,10 +186,15 @@ export class Painter {
         this.brushTex.dispose();
         this.brushTex = new THREE.CanvasTexture(c); this.brushTex.colorSpace = THREE.NoColorSpace;
         this.brushTex.minFilter = THREE.LinearMipmapLinearFilter; this.brushTex.generateMipmaps = true; this.brushTex.anisotropy = 4;
-        this.mat.uniforms.uBrush.value = this.brushTex;
+        this.uniforms.uBrush.value = this.brushTex;
       }
+      const rgb = brushColorCanvas(brush.alpha);
+      this.rgbTex?.dispose(); this.rgbTex = null;
+      if (rgb) { this.rgbTex = new THREE.CanvasTexture(rgb); this.rgbTex.colorSpace = THREE.NoColorSpace; this.rgbTex.minFilter = THREE.LinearMipmapLinearFilter; this.rgbTex.generateMipmaps = true; this.uniforms.uBrushRGB.value = this.rgbTex; }
     }
   }
+
+  get isColorBrush() { return !!this.rgbTex && this.brush.alpha === this.brushAlpha; }
 
   get worldMode() { const b = this.brush; return this.ctx?.mode === '3d' && (b.projection === 'surface' || b.worldSize); }
 
@@ -205,35 +253,50 @@ export class Painter {
     const cap = (b.opacity ?? 1) * (b.pressureOpacity ? Math.max(0.05, pt.p) : 1);
     if (b.pixel) { x = Math.round(x); y = Math.round(y); }
     const d = { x, y, rad, ang, flow, cap, round };
-    if (this.worldMode) {
-      const hit = this.ctx.hit(x, y);
-      if (!hit) { if (b.projection === 'surface') return; }
-      else {
-        const rw = b.worldSize ? rad * WORLD_UNIT : rad * hit.wpp;
-        if (b.worldSize) d.rad = rw / hit.wpp;
-        this.lastRpx = d.rad;
-        if (b.projection === 'surface') {
-          const n = hit.normal.clone();
-          if (this.lastN) n.lerp(this.lastN, 0.5).normalize();
-          this.lastN = n.clone();
-          const right = this.ctx.right; let T = right.clone().addScaledVector(n, -right.dot(n));
-          if (T.lengthSq() < 1e-6) T = new THREE.Vector3(0, 0, 1).cross(n);
-          T.normalize();
-          d.world = [hit.point.x, hit.point.y, hit.point.z, rw]; d.n = [n.x, n.y, n.z]; d.t = [T.x, T.y, T.z];
-        }
-      }
-    }
+    if (this.worldMode && !this.toWorld(d, b.worldSize)) return;
     this.queue.push(d);
+  }
+
+  // Adds world placement to a dab (surface projection / fixed world size). Returns false to drop the dab.
+  toWorld(d, worldSize, smoothN = true) {
+    const b = this.brush;
+    const hit = this.ctx.hit(d.x, d.y);
+    if (!hit) return b.projection !== 'surface';
+    const rw = worldSize ? d.rad * WORLD_UNIT : d.rad * hit.wpp;
+    if (worldSize) d.rad = rw / hit.wpp;
+    this.lastRpx = d.rad;
+    if (b.projection === 'surface') {
+      const n = hit.normal.clone();
+      if (smoothN && this.lastN) n.lerp(this.lastN, 0.5).normalize();
+      this.lastN = n.clone();
+      const right = this.ctx.right; let T = right.clone().addScaledVector(n, -right.dot(n));
+      if (T.lengthSq() < 1e-6) T = new THREE.Vector3(0, 0, 1).cross(n);
+      T.normalize();
+      d.world = [hit.point.x, hit.point.y, hit.point.z, rw]; d.n = [n.x, n.y, n.z]; d.t = [T.x, T.y, T.z];
+    }
+    return true;
+  }
+
+  // Single placed stamp (DragRect): exact position, radius (px) and angle.
+  stamp(ctx, x, y, radPx, ang) {
+    this.ctx = ctx; this.lastCtx = ctx; this.queue.length = 0; this.lastN = null;
+    const b = this.brush;
+    const d = { x, y, rad: Math.max(1, radPx), ang, flow: b.flow ?? 1, cap: b.opacity ?? 1, round: 1 };
+    let ok = true;
+    if (ctx.mode === '3d' && b.projection === 'surface') ok = this.toWorld(d, false, false);
+    if (ok) this.queue.push(d);
+    this.ctx = null;
+    return ok;
   }
 
   end() { this.ctx = null; }
 
   get pending() { return this.queue.length > 0; }
 
-  flush(strokeRT, partsTex, maps) {
+  flush(strokeRT, partsTex, maps, colorRT) {
     const c = this.lastCtx;
     if (!this.queue.length || !c) { this.queue.length = 0; return; }
-    const u = this.mat.uniforms; const b = this.brush;
+    const u = this.uniforms; const b = this.brush;
     u.uParts.value = partsTex;
     u.uMode.value = c.mode === '3d' ? 0 : 1;
     u.uVPSize.value.set(c.w, c.h);
@@ -253,6 +316,7 @@ export class Painter {
     u.uAngleFade.value = b.angleFade ?? 0.15;
     u.uSmart.value = b.smart || 0; u.uSmartTh.value = b.smartTh ?? 0.5; u.uSmartSoft.value = b.smartSoft ?? 0.1; u.uSmartInv.value = !!b.smartInv;
     u.uAO.value = maps?.ao || null; u.uEdge.value = maps?.edge || null;
+    u.uRelief.value = b.relief || 0; if (b.relColor) u.uRelColor.value.set(...b.relColor); else u.uRelColor.value.set(1, 1, 1);
     const q = surface ? this.queue.filter((d) => d.world) : this.queue;
     for (let i = 0; i < q.length; i += MAX_DABS) {
       const n = Math.min(MAX_DABS, q.length - i);
@@ -264,6 +328,7 @@ export class Painter {
       }
       u.uCount.value = n;
       this.gpu.runUV(this.mat, strokeRT, false);
+      if (colorRT && this.isColorBrush) this.gpu.runUV(this.colMat, colorRT, false);
     }
     this.queue.length = 0;
   }

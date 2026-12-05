@@ -2,8 +2,38 @@ import * as THREE from 'three';
 import { BLEND, UV_VERT, PARTS_FN } from './glsl.js';
 import { generatorMaterial, applyParams, defaultParams, GENERATORS, hexToVec3 } from './generators.js';
 import { pixelsToCanvas } from './gpu.js';
+import { ADJUSTMENTS, adjustMaterial, applyAdjParams, adjDefaults } from './adjust.js';
 
 let LAYER_ID = 1;
+export function bumpLayerId(n) { if (n >= LAYER_ID) LAYER_ID = n + 1; }
+
+// Shared GLSL for applying the live stroke buffer to a layer (content or mask).
+export const STROKE = {
+  glsl: `
+  uniform sampler2D uStroke; uniform sampler2D uSCol; uniform bool uUseCol; uniform bool uTint; uniform vec3 uSColor; uniform int uSMode; uniform float uSMaskV;
+  uniform sampler2D uCloneSrc; uniform ivec2 uCloneOff; uniform sampler2D uLayerSrc; uniform int uBlurR; uniform sampler2D uSNear;
+  vec4 sFetchPad(sampler2D t, ivec2 q){ ivec2 ts = textureSize(t,0); q = clamp(q, ivec2(0), ts-1); vec4 nm = texelFetch(uSNear, q, 0); if(nm.b>0.5) q += ivec2(floor(nm.rg*255.0+0.5)) - 128; return texelFetch(t, q, 0); }
+  vec4 overS(vec4 L, vec3 col, float c){ float a = c + L.a*(1.0-c); L.rgb = a>0.0 ? (col*c + L.rgb*L.a*(1.0-c))/a : col; L.a = a; return L; }
+  void applyStroke(inout vec4 L, inout float m, ivec2 p){
+    vec4 s = texelFetch(uStroke, p, 0); float c = clamp(min(s.r, s.a), 0.0, 1.0);
+    if(c <= 0.0) return;
+    if(uSMode==0){ vec3 col = uSColor; if(uUseCol){ vec4 t = texelFetch(uSCol, p, 0); if(t.a > 0.001) col = t.rgb/t.a * (uTint ? uSColor : vec3(1.0)); } L = overS(L, col, c); }
+    else if(uSMode==1){ L.a *= (1.0-c); }
+    else if(uSMode==2){ m = mix(m, uSMaskV, c); }
+    else if(uSMode==3){ vec3 col = sFetchPad(uCloneSrc, p + uCloneOff).rgb; L = overS(L, col, c); }
+    else {
+      vec4 acc = vec4(0.0); float n = 0.0; int R = uBlurR; int st = max(1, R/3);
+      for(int j=-12;j<=12;j++){ if(j<-R||j>R||(j%st)!=0) continue; for(int i=-12;i<=12;i++){ if(i<-R||i>R||(i%st)!=0) continue; vec4 q = sFetchPad(uLayerSrc, p+ivec2(i,j)); acc += uSMode==4 ? vec4(q.rgb*q.a, q.a) : vec4(q.r); n += 1.0; } }
+      acc /= n;
+      if(uSMode==4){ vec4 Lp = vec4(L.rgb*L.a, L.a); Lp = mix(Lp, acc, c); L = Lp.a > 0.0 ? vec4(Lp.rgb/Lp.a, Lp.a) : vec4(L.rgb, 0.0); }
+      else m = mix(m, acc.r, c);
+    }
+  }`,
+  uniforms: () => ({
+    uStroke: { value: null }, uSCol: { value: null }, uUseCol: { value: false }, uTint: { value: false }, uSColor: { value: new THREE.Vector3() },
+    uSMode: { value: 0 }, uSMaskV: { value: 1 }, uCloneSrc: { value: null }, uCloneOff: { value: [0, 0] }, uLayerSrc: { value: null }, uBlurR: { value: 3 }, uSNear: { value: null },
+  }),
+};
 
 const BAYER8 = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21];
 
@@ -21,37 +51,39 @@ export class TextureSet {
     this.compMat = gpu.pass(`
       ${BLEND}
       uniform sampler2D uBase; uniform sampler2D uLayer; uniform sampler2D uMask; uniform bool uHasMask;
-      uniform float uOpacity; uniform int uBlend;
-      uniform bool uLive; uniform sampler2D uStroke; uniform vec3 uSColor; uniform int uSMode; uniform float uSMaskV;
+      uniform float uOpacity; uniform int uBlend; uniform bool uLive;
+      ${STROKE.glsl}
       void main(){
         ivec2 p = ivec2(gl_FragCoord.xy);
         vec3 b = texelFetch(uBase, p, 0).rgb;
         vec4 L = texelFetch(uLayer, p, 0);
         float m = uHasMask ? texelFetch(uMask, p, 0).r : 1.0;
-        if(uLive){
-          vec4 s = texelFetch(uStroke, p, 0); float c = clamp(min(s.r, s.a), 0.0, 1.0);
-          if(uSMode==0){ float a = c + L.a*(1.0-c); L.rgb = a>0.0 ? (uSColor*c + L.rgb*L.a*(1.0-c))/a : uSColor; L.a = a; }
-          else if(uSMode==1){ L.a *= (1.0-c); }
-          else { m = mix(m, uSMaskV, c); }
-        }
+        if(uLive) applyStroke(L, m, p);
         float a = L.a*m*uOpacity;
         gl_FragColor = vec4(mix(b, blendMode(b, L.rgb, uBlend), a), 1.0);
-      }`, {
-      uBase: { value: null }, uLayer: { value: null }, uMask: { value: null }, uHasMask: { value: false },
-      uOpacity: { value: 1 }, uBlend: { value: 0 }, uLive: { value: false }, uStroke: { value: null },
-      uSColor: { value: new THREE.Vector3() }, uSMode: { value: 0 }, uSMaskV: { value: 1 },
-    });
+      }`, { uBase: { value: null }, uLayer: { value: null }, uMask: { value: null }, uHasMask: { value: false }, uOpacity: { value: 1 }, uBlend: { value: 0 }, uLive: { value: false }, ...STROKE.uniforms() });
+    this.groupMat = gpu.pass(`
+      ${BLEND}
+      uniform sampler2D uBase; uniform sampler2D uGroup; uniform sampler2D uMask; uniform bool uHasMask;
+      uniform float uOpacity; uniform int uBlend; uniform bool uLive;
+      ${STROKE.glsl}
+      void main(){
+        ivec2 p = ivec2(gl_FragCoord.xy);
+        vec3 b = texelFetch(uBase, p, 0).rgb; vec3 r = texelFetch(uGroup, p, 0).rgb;
+        float m = uHasMask ? texelFetch(uMask, p, 0).r : 1.0;
+        if(uLive){ vec4 L = vec4(0.0); applyStroke(L, m, p); }
+        gl_FragColor = vec4(mix(b, blendMode(b, r, uBlend), m*uOpacity), 1.0);
+      }`, { uBase: { value: null }, uGroup: { value: null }, uMask: { value: null }, uHasMask: { value: false }, uOpacity: { value: 1 }, uBlend: { value: 0 }, uLive: { value: false }, ...STROKE.uniforms() });
     this.commitMat = gpu.pass(`
-      uniform sampler2D uSrc; uniform sampler2D uStroke; uniform vec3 uSColor; uniform int uSMode; uniform float uSMaskV;
+      uniform sampler2D uSrc; uniform bool uIsMask;
+      ${STROKE.glsl}
       void main(){
         ivec2 p = ivec2(gl_FragCoord.xy);
         vec4 L = texelFetch(uSrc, p, 0);
-        vec4 s = texelFetch(uStroke, p, 0); float c = clamp(min(s.r, s.a), 0.0, 1.0);
-        if(uSMode==0){ float a = c + L.a*(1.0-c); L.rgb = a>0.0 ? (uSColor*c + L.rgb*L.a*(1.0-c))/a : uSColor; L.a = a; }
-        else if(uSMode==1){ L.a *= (1.0-c); }
-        else { float m = mix(L.r, uSMaskV, c); L = vec4(m,m,m,1.0); }
-        gl_FragColor = L;
-      }`, { uSrc: { value: null }, uStroke: { value: null }, uSColor: { value: new THREE.Vector3() }, uSMode: { value: 0 }, uSMaskV: { value: 1 } });
+        if(uIsMask){ float m = L.r; vec4 d = vec4(0.0); applyStroke(d, m, p); gl_FragColor = vec4(m, m, m, 1.0); }
+        else { float m = 1.0; applyStroke(L, m, p); gl_FragColor = L; }
+      }`, { uSrc: { value: null }, uIsMask: { value: false }, ...STROKE.uniforms() });
+    this.pool = []; this.poolUsed = new Set();
 
     const pal = []; for (let i = 0; i < 64; i++) pal.push(new THREE.Vector3());
     this.postMat = gpu.pass(`
@@ -120,15 +152,21 @@ export class TextureSet {
       uSharpen: { value: 0 }, uNoise: { value: 0 }, uNoiseScale: { value: 1 }, uNoiseMono: { value: true }, uNoiseSeed: { value: 7 },
     });
     this.partFillMat = new THREE.ShaderMaterial({
-      vertexShader: UV_VERT,
-      fragmentShader: `${PARTS_FN} uniform float uPart; uniform int uMode; varying float vPart;
+      vertexShader: `attribute float partId; attribute float islandId; attribute float meshId;
+        varying float vPart; varying float vIsland; varying float vMesh; flat varying int vTri;
+        void main(){ vPart = partId; vIsland = islandId; vMesh = meshId; vTri = gl_VertexID / 3; gl_Position = vec4(uv*2.0-1.0, 0.0, 1.0); }`,
+      fragmentShader: `${PARTS_FN} uniform float uPart; uniform int uMode; uniform bool uRestrict; varying float vPart; varying float vIsland; varying float vMesh; flat varying int vTri;
         void main(){
           vec4 st = partState(vPart);
           if(st.r < 0.5) discard;
+          if(uRestrict && st.g < 0.5) discard;
           if(uMode==0 && abs(vPart-uPart) > 0.5) discard;
           if(uMode==1 && st.g < 0.5) discard;
+          if(uMode==2 && abs(vIsland-uPart) > 0.5) discard;
+          if(uMode==3 && vTri != int(uPart+0.5)) discard;
+          if(uMode==4 && abs(vMesh-uPart) > 0.5) discard;
           gl_FragColor = vec4(1.0); }`,
-      uniforms: { uParts: { value: null }, uPart: { value: 0 }, uMode: { value: 0 } },
+      uniforms: { uParts: { value: null }, uPart: { value: 0 }, uMode: { value: 0 }, uRestrict: { value: false } },
       side: THREE.DoubleSide, depthTest: false, depthWrite: false,
     });
     this.thumbMat = gpu.pass(`uniform sampler2D uSrc; uniform int uMask; varying vec2 vUv;
@@ -155,9 +193,9 @@ export class TextureSet {
     onProgress?.('Calculando oclusão (AO)…', 0.1);
     const aoRaw = await this.baker.ao(bakeSize, model.geometry, (p) => onProgress?.('Calculando oclusão (AO)…', 0.1 + p * 0.85), this.aoDirs || 128);
     this.aoMap = this.padded(aoRaw, this.nearBake, bakeSize); aoRaw.dispose();
-    this.compA = g.rt(size, size, { ...this.nOpts, type: g.halfType }); this.compB = g.rt(size, size, { ...this.nOpts, type: g.halfType });
     this.strokeRT = g.rt(size, size, { type: g.halfType, ...this.nOpts });
-    g.fill(this.strokeRT, [0, 0, 0, 0]);
+    this.strokeColRT = g.rt(size, size, { type: g.halfType, ...this.nOpts });
+    g.fill(this.strokeRT, [0, 0, 0, 0]); g.fill(this.strokeColRT, [0, 0, 0, 0]);
     this.makeDisplay();
     this.dirty = true;
     this.ready = true;
@@ -193,9 +231,12 @@ export class TextureSet {
   disposeAll() {
     for (const l of this.layers) { l.content?.dispose(); l.mask?.dispose(); }
     this.layers = [];
-    for (const k of ['near', 'nearBake', 'edgeMap', 'aoMap', 'compA', 'compB', 'strokeRT', 'display']) { if (this[k] && this[k] !== this.near) this[k].dispose?.(); }
+    this.compA?.dispose(); this.compB?.dispose();
+    for (const k of ['near', 'nearBake', 'edgeMap', 'aoMap', 'compA', 'compB', 'strokeRT', 'strokeColRT', 'cloneRT', 'cacheRT', 'display']) { if (this[k] && this[k] !== this.near) this[k].dispose?.(); }
     this.near?.dispose?.();
-    this.near = this.nearBake = this.edgeMap = this.aoMap = this.compA = this.compB = this.strokeRT = this.display = null;
+    for (const r of this.pool || []) r.dispose();
+    this.pool = []; this.poolUsed = new Set(); this.result = null; this._cacheSig = null;
+    this.near = this.nearBake = this.edgeMap = this.aoMap = this.compA = this.compB = this.strokeRT = this.strokeColRT = this.cloneRT = this.cacheRT = this.display = null;
   }
 
   // ---------- layers ----------
@@ -205,24 +246,31 @@ export class TextureSet {
 
   createLayer(type = 'paint', genType = null, opts = {}) {
     const g = this.gpu;
+    const adjType = opts.adjType || null;
     const L = {
-      id: LAYER_ID++, type, genType, visible: true, locked: false,
+      id: LAYER_ID++, type, genType, adjType, visible: true, locked: false, collapsed: false,
       opacity: opts.opacity ?? (genType ? GENERATORS[genType].opacity : 1),
       blend: opts.blend ?? (genType ? GENERATORS[genType].blend : 0),
-      name: opts.name || (genType ? GENERATORS[genType].name : 'Camada de pintura'),
-      params: genType ? { ...defaultParams(genType), ...(opts.params || {}) } : null,
-      content: g.rt(this.size, this.size, this.lOpts), mask: null, rev: 0, parent: null, adjType: opts.adjType || null,
+      name: opts.name || (genType ? GENERATORS[genType].name : adjType ? ADJUSTMENTS[adjType].name : type === 'group' ? 'Grupo' : 'Camada de pintura'),
+      params: genType ? { ...defaultParams(genType), ...(opts.params || {}) } : adjType ? { ...adjDefaults(adjType), ...(opts.params || {}) } : null,
+      content: (type === 'paint' || type === 'gen') ? g.rt(this.size, this.size, this.lOpts) : null,
+      mask: null, rev: 0, parent: opts.parent ?? null,
     };
     if (type === 'paint') g.fill(L.content, [0, 0, 0, 0]);
-    else if (!opts.noRegen) this.regenerate(L);
+    else if (type === 'gen' && !opts.noRegen) this.regenerate(L);
     if (opts.mask === 'black' || opts.mask === 'white') this.addMask(L, opts.mask === 'white' ? 1 : 0);
     return L;
   }
+
+  childrenOf(id) { return this.layers.filter((l) => l.parent === id); }
+  descendants(G) { const out = []; const walk = (id) => { for (const c of this.childrenOf(id)) { out.push(c); if (c.type === 'group') walk(c.id); } }; walk(G.id); return out; }
+  depthOf(L) { let d = 0; let p = L.parent; while (p != null) { d++; p = this.layers.find((l) => l.id === p)?.parent ?? null; } return d; }
 
   insertLayer(L, index = null) {
     if (index === null) {
       const ai = this.layers.findIndex((l) => l.id === this.activeId);
       index = ai >= 0 ? ai + 1 : this.layers.length;
+      if (L._parentSet !== true && ai >= 0) L.parent = this.layers[ai].parent ?? null;
     }
     this.layers.splice(index, 0, L);
     this.activeId = L.id; this.editMask = false;
@@ -245,7 +293,7 @@ export class TextureSet {
   }
 
   regenerate(L) {
-    if (L.type !== 'gen') return;
+    if (L.type !== 'gen') { this.dirty = true; return; }
     const mat = generatorMaterial(L.genType);
     applyParams(mat, L.genType, L.params, L);
     mat.uniforms.uAO.value = this.aoMap.texture; mat.uniforms.uEdge.value = this.edgeMap.texture;
@@ -259,23 +307,40 @@ export class TextureSet {
   strokeTargetInfo() {
     const L = this.active; if (!L) return null;
     if (this.editMask && L.mask) return { L, target: 'mask' };
-    if (L.type === 'gen') {
+    if (L.type !== 'paint') {
       if (!L.mask) return { L, target: 'needmask' };
       return { L, target: 'mask' };
     }
     return { L, target: 'content' };
   }
 
-  beginLiveStroke(color, erase) {
+  // opts: { mode: 'paint'|'clone'|'blur', useCol, tint, cloneOff:[dx,dy], blurR }
+  beginLiveStroke(color, erase, opts = {}) {
     const info = this.strokeTargetInfo(); if (!info || info.target === 'needmask') return null;
-    const s = this.stroke;
-    s.live = true; s.layerId = info.L.id; s.target = info.target;
-    s.color.copy(color);
-    if (info.target === 'mask') { s.mode = 2; s.maskValue = erase ? 0 : 1; }
-    else s.mode = erase ? 1 : 0;
-    this.gpu.fill(this.strokeRT, [0, 0, 0, 0]);
+    const s = this.stroke; const L = info.L;
+    s.live = true; s.layerId = L.id; s.target = info.target;
+    s.color.copy(color); s.useCol = !!opts.useCol; s.tint = !!opts.tint; s.blurR = opts.blurR || 4; s.cloneOff = opts.cloneOff || [0, 0];
+    s.layerSrc = null;
+    if (info.target === 'mask') {
+      if (opts.mode === 'blur') { s.mode = 5; s.layerSrc = L.mask.texture; }
+      else { s.mode = 2; s.maskValue = erase ? 0 : 1; }
+    } else if (opts.mode === 'blur') { s.mode = 4; s.layerSrc = L.content.texture; }
+    else if (opts.mode === 'clone') {
+      if (!this.cloneRT) this.cloneRT = this.gpu.rt(this.size, this.size, { ...this.nOpts, type: this.gpu.halfType });
+      if (this.dirty || !this.result) this.composite();
+      this.gpu.copy(this.result, this.cloneRT); s.mode = 3;
+    } else s.mode = erase ? 1 : 0;
+    this.gpu.fill(this.strokeRT, [0, 0, 0, 0]); this.gpu.fill(this.strokeColRT, [0, 0, 0, 0]);
     this.dirty = true;
     return info;
+  }
+
+  setStrokeUniforms(u) {
+    const s = this.stroke;
+    u.uStroke.value = this.strokeRT.texture; u.uSCol.value = this.strokeColRT.texture; u.uUseCol.value = !!s.useCol; u.uTint.value = !!s.tint;
+    u.uSColor.value.copy(s.color); u.uSMode.value = s.mode; u.uSMaskV.value = s.maskValue ?? 1;
+    u.uCloneSrc.value = this.cloneRT?.texture || null; u.uCloneOff.value = s.cloneOff || [0, 0];
+    u.uLayerSrc.value = s.layerSrc || null; u.uBlurR.value = s.blurR || 4; u.uSNear.value = this.near.texture;
   }
 
   // Bakes the stroke buffer into the layer. Returns the previous RT for undo.
@@ -287,43 +352,97 @@ export class TextureSet {
     const src = L[key];
     const dst = this.gpu.rt(this.size, this.size, this.lOpts);
     const u = this.commitMat.uniforms;
-    u.uSrc.value = src.texture; u.uStroke.value = this.strokeRT.texture; u.uSColor.value.copy(s.color); u.uSMode.value = s.mode; u.uSMaskV.value = s.maskValue;
+    u.uSrc.value = src.texture; u.uIsMask.value = key === 'mask'; this.setStrokeUniforms(u);
     this.gpu.run(this.commitMat, dst, true);
     L[key] = dst; L.rev++;
-    this.gpu.fill(this.strokeRT, [0, 0, 0, 0]);
+    this.gpu.fill(this.strokeRT, [0, 0, 0, 0]); this.gpu.fill(this.strokeColRT, [0, 0, 0, 0]);
     this.dirty = true;
     return { layer: L, key, rt: src };
   }
 
-  cancelStroke() { this.stroke.live = false; this.gpu.fill(this.strokeRT, [0, 0, 0, 0]); this.dirty = true; }
+  cancelStroke() { this.stroke.live = false; this.gpu.fill(this.strokeRT, [0, 0, 0, 0]); this.gpu.fill(this.strokeColRT, [0, 0, 0, 0]); this.dirty = true; }
 
   // Fill one part (mode 0) or the paintable selection (mode 1) through the stroke buffer.
-  fillParts(partId, mode = 0) {
-    this.partFillMat.uniforms.uParts.value = this.partsTex;
+  // modes: 0 part, 1 selection, 2 UV island, 3 face, 4 material/mesh
+  fillParts(partId, mode = 0, restrict = false) {
+    this.partFillMat.uniforms.uParts.value = this.partsTex; this.partFillMat.uniforms.uRestrict.value = restrict;
     this.partFillMat.uniforms.uPart.value = partId; this.partFillMat.uniforms.uMode.value = mode;
     this.gpu.runUV(this.partFillMat, this.strokeRT, true, [0, 0, 0, 0]);
   }
 
   // ---------- composite ----------
+  tmp() {
+    let r = this.pool.find((x) => !this.poolUsed.has(x));
+    if (!r) { r = this.gpu.rt(this.size, this.size, { ...this.nOpts, type: this.gpu.halfType }); this.pool.push(r); }
+    this.poolUsed.add(r); return r;
+  }
+  release(r) { this.poolUsed.delete(r); }
+
+  sigOf(L) {
+    const rs = (rt) => (rt ? rt.texture.uuid + (rt._ver || 0) : '-');
+    let s = `${L.id}:${L.visible ? 1 : 0}:${L.opacity}:${L.blend}:${rs(L.content)}:${rs(L.mask)}:${L.rev}`;
+    if (L.type === 'group') s += '[' + this.childrenOf(L.id).map((c) => this.sigOf(c)).join(',') + ']';
+    if (L.type === 'adjust') s += JSON.stringify(L.params);
+    return s;
+  }
+
   composite() {
-    const g = this.gpu; const u = this.compMat.uniforms;
-    let a = this.compA, b = this.compB;
-    g.fill(a, [0, 0, 0, 1]);
-    const s = this.stroke;
-    for (const L of this.layers) {
-      if (!L.visible) continue;
-      u.uBase.value = a.texture; u.uLayer.value = L.content.texture;
-      u.uHasMask.value = !!L.mask; u.uMask.value = L.mask ? L.mask.texture : L.content.texture;
-      u.uOpacity.value = L.opacity; u.uBlend.value = L.blend;
-      const live = s.live && s.layerId === L.id;
-      u.uLive.value = live;
-      if (live) { u.uStroke.value = this.strokeRT.texture; u.uSColor.value.copy(s.color); u.uSMode.value = s.mode; u.uSMaskV.value = s.maskValue; if (s.mode === 2 && !L.mask) u.uLive.value = false; }
-      g.run(this.compMat, b, true);
-      [a, b] = [b, a];
+    const g = this.gpu;
+    if (this.result) this.release(this.result);
+    const root = this.childrenOf(null);
+    const st = this.stroke;
+    let startIdx = 0; let a;
+    if (st.live) {
+      let top = this.layers.find((l) => l.id === st.layerId);
+      while (top && top.parent != null) top = this.layers.find((l) => l.id === top.parent);
+      const k = root.indexOf(top);
+      if (k > 0) {
+        const sig = root.slice(0, k).map((L) => this.sigOf(L)).join('|');
+        if (!this.cacheRT) this.cacheRT = g.rt(this.size, this.size, { ...this.nOpts, type: g.halfType });
+        if (sig !== this._cacheSig) {
+          let c = this.tmp(); g.fill(c, [0, 0, 0, 1]);
+          c = this.compList(root.slice(0, k), c);
+          g.copy(c, this.cacheRT); this.release(c); this._cacheSig = sig;
+        }
+        a = this.tmp(); g.copy(this.cacheRT, a); startIdx = k;
+      }
     }
-    this.result = a;
+    if (!a) { a = this.tmp(); g.fill(a, [0, 0, 0, 1]); }
+    this.result = this.compList(root.slice(startIdx), a);
     this.post();
     this.dirty = false;
+  }
+
+  compList(items, a) {
+    const g = this.gpu; const st = this.stroke;
+    for (const L of items) {
+      if (!L.visible) continue;
+      const live = st.live && st.layerId === L.id;
+      const b = this.tmp();
+      if (L.type === 'group') {
+        let inner = this.tmp(); g.copy(a, inner);
+        inner = this.compList(this.childrenOf(L.id), inner);
+        const u = this.groupMat.uniforms;
+        u.uBase.value = a.texture; u.uGroup.value = inner.texture; u.uHasMask.value = !!L.mask; u.uMask.value = L.mask ? L.mask.texture : inner.texture;
+        u.uOpacity.value = L.opacity; u.uBlend.value = L.blend; u.uLive.value = live && !!L.mask; if (live) this.setStrokeUniforms(u);
+        g.run(this.groupMat, b, true); this.release(inner);
+      } else if (L.type === 'adjust') {
+        const mat = adjustMaterial(L.adjType, g, STROKE); applyAdjParams(mat, L.adjType, L.params);
+        const u = mat.uniforms;
+        u.uBase.value = a.texture; u.uNear.value = this.near.texture; u.uHasMask.value = !!L.mask; u.uMask.value = L.mask ? L.mask.texture : a.texture;
+        u.uOpacity.value = L.opacity; u.uLive.value = live && !!L.mask; if (live) this.setStrokeUniforms(u);
+        g.run(mat, b, true);
+      } else {
+        const u = this.compMat.uniforms;
+        u.uBase.value = a.texture; u.uLayer.value = L.content.texture;
+        u.uHasMask.value = !!L.mask; u.uMask.value = L.mask ? L.mask.texture : L.content.texture;
+        u.uOpacity.value = L.opacity; u.uBlend.value = L.blend;
+        u.uLive.value = live && !(st.target === 'mask' && !L.mask); if (live) this.setStrokeUniforms(u);
+        g.run(this.compMat, b, true);
+      }
+      this.release(a); a = b;
+    }
+    return a;
   }
 
   setupPost(outSize, retro, down) {
@@ -388,6 +507,7 @@ export class TextureSet {
   }
 
   thumbnail(L, key, size = 96) {
+    if (!L[key]) return null;
     if (!this._thumbRT) this._thumbRT = this.gpu.rt(size, size);
     this.thumbMat.uniforms.uSrc.value = L[key].texture; this.thumbMat.uniforms.uMask.value = key === 'mask' ? 1 : 0;
     this.gpu.run(this.thumbMat, this._thumbRT, true);
@@ -421,7 +541,7 @@ export class TextureSet {
 
   vramEstimate() {
     const px = this.size * this.size; let b = 0;
-    for (const L of this.layers) { const bpp = L.content.texture.type === THREE.HalfFloatType ? 8 : 4; b += px * bpp * (L.mask ? 2 : 1); }
+    for (const L of this.layers) { const bpp = this.precision === 16 ? 8 : 4; b += px * bpp * ((L.content ? 1 : 0) + (L.mask ? 1 : 0)); }
     b += px * 8 * 3 + px * 4 * 2; return b;
   }
 
@@ -440,10 +560,9 @@ export class TextureSet {
     const tmp = this.layers;
     await this.init(newSize, this.model, this.partsTex, onProgress);
     for (const { L, c, m } of old) {
-      L.content = this.gpu.rt(newSize, newSize, this.lOpts);
-      if (L.type === 'gen') this.regenerate(L); else this.resample(c, L.content);
+      if (c) { L.content = this.gpu.rt(newSize, newSize, this.lOpts); if (L.type === 'gen') this.regenerate(L); else this.resample(c, L.content); }
       if (m) { L.mask = this.gpu.rt(newSize, newSize, this.lOpts); this.resample(m, L.mask); }
-      c.dispose(); m?.dispose();
+      c?.dispose(); m?.dispose();
       tmp.push(L);
     }
     this.layers = tmp;
