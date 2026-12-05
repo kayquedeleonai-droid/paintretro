@@ -1,8 +1,10 @@
 import { h, icon, ib, slider, select, seg, toggle, popover, menu, modal, toast, pickFile, closePop } from './dom.js';
 import { ColorPicker, miniPicker } from './color.js';
+import { curveEditor, CURVE_PRESETS } from './curve.js';
 import { BRUSH_PRESETS, brushPreview, registerCustomAlpha } from '../engine/brushes.js';
 import { GENERATORS, GEN_ORDER } from '../engine/generators.js';
 import { BLEND_MODES } from '../engine/glsl.js';
+import { ENV_PRESETS } from '../engine/env.js';
 
 const LOGO = `<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="6" fill="#12191c" stroke="#24363b"/><rect x="6" y="13" width="3" height="5" fill="#1b9fbf"/><rect x="9" y="10" width="3" height="8" fill="#38c6d6"/><rect x="12" y="7" width="3" height="11" fill="#6fe8de"/><rect x="15" y="5" width="3" height="3" fill="#d4fff9"/></svg>`;
 
@@ -85,6 +87,9 @@ export function buildUI(A) {
         const f = await pickFile('image/*'); if (!f) return; const img = new Image(); img.src = URL.createObjectURL(f); await img.decode();
         const id = 'custom-' + Date.now(); registerCustomAlpha(id, img); A.S.brush.alpha = id; A.S.brush.presetId = id; A.brushChanged(); toast('Pincel personalizado carregado', 'ok'); U.setLeftTab('brush');
       }, { class: 'sm' })),
+      h('div.field', {}, h('label', {}, 'Projeção no modelo'), seg([['Tela', 'screen', 'monitor', 'Projeta da tela (rápido, solto)'], ['Superfície', 'surface', 'layers-3', 'Deita o pincel na face e segue a angulação dela']], B.projection || 'screen', (v) => { B.projection = v; A.brushChanged(); })),
+      toggle('Tamanho fixo no modelo (independe do zoom)', !!B.worldSize, (v) => { B.worldSize = v; A.brushChanged(); }, 'ruler'),
+      h('div', { style: { height: '8px' } }),
       mk('size', { label: 'Tamanho', icon: 'circle', min: 1, max: 800, step: 1, unit: ' px', curve: 2.2 }),
       mk('flow', { label: 'Fluxo', icon: 'droplet', min: 0.01, max: 1, step: 0.01, fmt: (v) => Math.round(v * 100) + '%' }),
       mk('opacity', { label: 'Opacidade', icon: 'contrast', min: 0.01, max: 1, step: 0.01, fmt: (v) => Math.round(v * 100) + '%' }),
@@ -94,8 +99,22 @@ export function buildUI(A) {
       h('div.sec', {}, h('div.sec-h', {}, icon('pen-tool'), 'Pressão da caneta'),
         h('div.pressure', {}, pchip('pressureSize', 'Tamanho', 'circle'), pchip('pressureFlow', 'Fluxo', 'droplet'), pchip('pressureOpacity', 'Opacid.', 'contrast')),
         mk('minSize', { label: 'Tamanho mínimo', min: 0, max: 1, step: 0.01, fmt: (v) => Math.round(v * 100) + '%' }),
-        mk('curve', { label: 'Curva (leve ↔ firme)', min: 0.3, max: 3, step: 0.01, fmt: (v) => v.toFixed(2) }),
+        h('div.field', { style: { marginTop: '8px' } }, h('label', {}, 'Curva de pressão (arraste os pontos)'), (U.curveEl = curveEditor(B.pcurve || [0.25, 0.25, 0.75, 0.75], (c) => { B.pcurve = c; A.brushChanged(); }))),
+        h('div.chips', {}, CURVE_PRESETS.map(([n, c]) => h('button.chip', { onclick: () => { B.pcurve = c.slice(); U.curveEl.set(c); A.brushChanged(); } }, n))),
+        h('div', { style: { height: '8px' } }),
+        toggle('Inclinação da caneta gira o pincel', !!B.tiltAngle, (v) => { B.tiltAngle = v; }, 'pen-line'),
+        toggle('Inclinação achata o pincel', !!B.tiltRound, (v) => { B.tiltRound = v; }, 'pen-line'),
+        toggle('Rotação (Art Pen) gira o pincel', !!B.twistAngle, (v) => { B.twistAngle = v; }, 'rotate-3d'),
         h('div.hint', { style: { marginTop: '6px' } }, 'Ponta de borracha da Wacom apaga automaticamente.')),
+      h('div.sec', {}, h('div.sec-h', {}, icon('wand-sparkles'), 'Pincel inteligente'),
+        h('div.field', {}, h('label', {}, 'Pintar só em'), seg([['Tudo', 0], ['Quinas', 1], ['Cavid.', 2], ['Topo', 3], ['Sombra', 4]], B.smart || 0, (v) => { B.smart = v; A.brushChanged(); })),
+        mk('smartTh', { label: 'Limite', min: 0, max: 1, step: 0.01, fmt: (v) => Math.round(v * 100) + '%' }),
+        mk('smartSoft', { label: 'Suavidade', min: 0, max: 0.5, step: 0.01, fmt: (v) => Math.round(v * 200) + '%' }),
+        toggle('Inverter (evitar essas áreas)', !!B.smartInv, (v) => { B.smartInv = v; A.brushChanged(); }, 'arrow-left-right')),
+      h('div.sec', {}, h('div.sec-h', {}, icon('palette'), 'Variação de cor por traço'),
+        mk('hueJ', { label: 'Matiz', min: 0, max: 1, step: 0.01, fmt: (v) => Math.round(v * 100) + '%' }),
+        mk('satJ', { label: 'Saturação', min: 0, max: 1, step: 0.01, fmt: (v) => Math.round(v * 100) + '%' }),
+        mk('valJ', { label: 'Valor (claro/escuro)', min: 0, max: 1, step: 0.01, fmt: (v) => Math.round(v * 100) + '%' })),
       h('div.sec', {}, h('div.sec-h', {}, icon('shuffle'), 'Forma e variação'),
         follow,
         mk('angle', { label: 'Ângulo', icon: 'rotate-cw', min: -180, max: 180, step: 1, unit: '°' }),
@@ -161,14 +180,21 @@ export function buildUI(A) {
     drawPal();
     const res = [128, 256, 512, 1024, 2048, 4096].map((v) => [v >= 1024 ? v / 1024 + 'K' : String(v), v]);
     return h('div', {},
-      h('div.sec', {}, h('div.sec-h', {}, icon('gamepad-2'), 'Estilo retrô'),
+      h('div.sec', {}, h('div.sec-h', {}, icon('gamepad-2'), 'Saída retrô'),
         h('div.hint', { style: { marginBottom: '10px' } }, 'Prévia e exportação usam essas regras. Pinte em alta e veja como fica no tamanho do jogo.'),
-        toggle('Prévia ao vivo no modelo', r.enabled, (v) => { r.enabled = v; upd(); }, 'eye'),
+        toggle('Prévia ao vivo (estilo + retrô)', r.enabled, (v) => { r.enabled = v; upd(); }, 'eye'),
         h('div.field', { style: { marginTop: '10px' } }, h('label', {}, 'Resolução final'), seg(res, r.res, (v) => { r.res = v; upd(); })),
         h('div.field', {}, h('label', {}, 'Redução'), seg([['Pixel', 0, 'grid-2x2'], ['Suave', 1, 'blend']], r.down, (v) => { r.down = v; upd(); })),
         slider({ label: 'Posterizar (níveis)', icon: 'layers', min: 0, max: 32, step: 1, value: r.posterize, fmt: (v) => (v < 2 ? 'off' : v), onInput: (v) => { r.posterize = v < 2 ? 0 : v; A.tex.dirty = true; } }),
         h('div.field', { style: { marginTop: '8px' } }, h('label', {}, 'Dithering'), seg([['Nenhum', 0], ['Bayer 4', 1], ['Bayer 8', 2]], r.dither, (v) => { r.dither = v; A.tex.dirty = true; })),
         slider({ label: 'Força do dither', min: 0, max: 1.5, step: 0.01, value: r.ditherAmt, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { r.ditherAmt = v; A.tex.dirty = true; } })),
+      h('div.sec', {}, h('div.sec-h', {}, icon('sliders-horizontal'), 'Estilo do jogo', h('div.spacer'),
+          ib('download', 'Salvar estilo (.json) para usar em outros projetos', () => A.exportStyle(), { class: 'sm' }), ib('upload', 'Carregar estilo', () => A.importStyle(), { class: 'sm' })),
+        h('div.hint', { style: { marginBottom: '8px' } }, 'Filtros finais iguais para todos os assets do jogo: mesmo grão, mesmo tom.'),
+        ...[['noise', 'Noise do jogo', 0, 1, 0.01, (v) => Math.round(v * 100) + '%'], ['noiseScale', 'Tamanho do grão (px)', 1, 8, 1], ['noiseSeed', 'Semente do noise', 0, 99, 1], ['sharpen', 'Nitidez', 0, 1, 0.01, (v) => Math.round(v * 100) + '%'],
+          ['bright', 'Brilho', -0.3, 0.3, 0.01], ['contrast', 'Contraste', 0.5, 1.6, 0.01], ['sat', 'Saturação', 0, 2, 0.01], ['hue', 'Matiz', -180, 180, 1, (v) => Math.round(v) + '°'], ['temp', 'Temperatura', -1, 1, 0.01], ['gamma', 'Gama', 0.5, 2, 0.01]]
+          .map(([k, label, min, max, step, fmt]) => slider({ label, min, max, step, value: r[k] ?? 0, fmt, onInput: (v) => { r[k] = v; A.tex.dirty = true; A.dirtyDoc(); } })),
+        toggle('Noise monocromático', r.noiseMono !== false, (v) => { r.noiseMono = v; A.tex.dirty = true; }, 'contrast')),
       h('div.sec', {}, h('div.sec-h', {}, icon('swatch-book'), 'Paleta limitada'),
         toggle('Usar paleta reduzida', r.palette, (v) => { r.palette = v; if (v && !r.pal.length && A.model) { A.tex.computePalette(r.palN); drawPal(); } A.tex.dirty = true; }, 'palette'),
         slider({ label: 'Número de cores', min: 4, max: 64, step: 1, value: r.palN, onInput: (v) => { r.palN = v; }, onCommit: () => { if (A.model) { A.tex.computePalette(r.palN); drawPal(); } } }),
@@ -180,6 +206,9 @@ export function buildUI(A) {
           if (!A.model) { A.S.size = v; return; }
           modal({ title: 'Mudar resolução', icon: 'scaling', body: h('div.hint', {}, `Reamostrar todas as camadas para ${v}×${v}? O histórico de desfazer será limpo.`), actions: [{ label: 'Cancelar', run: () => U.setLeftTab('out') }, { label: 'Mudar', primary: true, icon: 'check', run: () => A.resizeTexture(v) }] });
         })),
+      h('div.sec', {}, h('div.sec-h', {}, icon('cpu'), 'Qualidade'),
+        h('div.field', {}, h('label', {}, 'Precisão das camadas'), seg([['8 bits', 8], ['16 bits (sem banding)', 16]], A.tex.precision, (v) => { if (!A.model) { A.tex.precision = v; return; } A.history.clear(); A.tex.setPrecision(v); U.setLeftTab('out'); A.dirtyDoc(); })),
+        h('div.hint', {}, 'Memória de vídeo estimada: ', h('b', {}, A.model ? (A.tex.vramEstimate() / 1048576).toFixed(0) + ' MB' : '—'), '. 16 bits usa o dobro.')),
       h('div.sec', {}, h('button.btn.primary.full', { onclick: () => U.openExport() }, icon('download'), 'Exportar textura')));
   }
   U.refreshOutput = () => { if (A.S.leftTab === 'out') U.setLeftTab('out'); };
@@ -333,6 +362,9 @@ export function buildUI(A) {
             obs.observe(document.body, { childList: true });
           });
           ps.append(btn);
+        } else if (p.t === 'env') {
+          const opts = Object.entries(ENV_PRESETS).map(([k, e]) => [e.name, k]); if (L.envTex) opts.push([L.envName || 'Personalizado', 'custom']);
+          ps.append(h('div.row', {}, h('span.lbl', {}, p.label), select(opts, L.params[p.k], (v) => A.setParam(L, p.k, v, L.params[p.k]))));
         } else if (p.t === 'select') {
           ps.append(h('div.row', {}, h('span.lbl', {}, p.label), select(p.options.map((o, i) => [o, i]), L.params[p.k], (v) => A.setParam(L, p.k, v, L.params[p.k]))));
         } else if (p.t === 'seed') {
@@ -342,6 +374,7 @@ export function buildUI(A) {
           ps.append(slider({ label: p.label, min: p.min, max: p.max, step: p.step, value: L.params[p.k], unit: p.unit || '', onInput: (v) => A.setParam(L, p.k, v), onCommit: (v, b) => A.setParam(L, p.k, v, b) }));
         }
       }
+      if (g.actions) ps.append(h('div.chips', { style: { marginTop: '8px' } }, g.actions.map((ac) => h('button.chip', { onclick: () => A.genAction(L, ac.id) }, icon(ac.icon), ac.label))));
       propsEl.append(ps);
     } else {
       propsEl.append(h('div.sec', {}, h('div.sec-h', {}, icon('wand'), 'Ações'),
@@ -366,7 +399,7 @@ export function buildUI(A) {
     const [ic, txt] = map[st] || map.saved; saveState.append(icon(ic), txt);
     saveState.dataset.tip = st === 'auto' ? 'Seguro no navegador. Ctrl+S grava o arquivo no disco.' : st === 'dirty' ? 'Salvando automaticamente em instantes…' : 'Arquivo salvo no disco';
   };
-  U.setPressure = (p) => { status.pbar.firstChild.style.width = p == null ? '0%' : Math.round(p * 100) + '%'; };
+  U.setPressure = (p, m) => { status.pbar.firstChild.style.width = m == null ? '0%' : Math.round(m * 100) + '%'; if (U.curveEl?.isConnected && p != null) U.curveEl.showPressure(p); };
 
   // ================= ASSEMBLE =================
   const app = h('div');
@@ -424,7 +457,7 @@ export function buildUI(A) {
         h('div.field', {}, h('label', {}, 'Formato'), seg([['PNG', 'png', 'image'], ['JPG', 'jpg', 'image']], 'png', (v) => { o.format = v; qual.style.display = v === 'jpg' ? 'block' : 'none'; })),
         qual,
         h('div.field', {}, h('label', {}, 'Redução de tamanho'), seg([['Pixel (nearest)', 0], ['Suave (média)', 1]], o.down, (v) => { o.down = v; })),
-        toggle('Aplicar estilo retrô (posterizar / dither / paleta)', o.retro, (v) => { o.retro = v; }, 'gamepad-2'),
+        toggle('Aplicar Estilo do jogo + retrô (noise, cor, posterizar, dither, paleta)', o.retro, (v) => { o.retro = v; }, 'gamepad-2'),
         h('div.hint', { style: { marginTop: '10px' } }, 'As bordas das ilhas de UV recebem preenchimento automático (padding), sem costura no jogo.')),
       actions: [{ label: 'Cancelar' }, { label: 'Exportar', icon: 'download', primary: true, run: () => { o.name = nameIn.value.trim() || 'textura'; A.exportTexture(o); } }],
     });

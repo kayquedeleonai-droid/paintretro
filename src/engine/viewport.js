@@ -213,9 +213,25 @@ export class Viewport {
     const parts = this.model.parts;
     for (const h of hits) {
       const pid = this.model.geometry.attributes.partId.getX(h.face.a);
-      if (parts[pid].visible) return { point: h.point, uv: h.uv, part: pid, face: h.faceIndex };
+      if (parts[pid].visible) return { point: h.point, uv: h.uv, part: pid, face: h.faceIndex, faceRef: h.face };
     }
     return null;
+  }
+
+  // Hit with interpolated normal and world-units-per-pixel (for surface brushes). y is top-down.
+  surfaceHit(x, y) {
+    const hit = this.pick(x, y); if (!hit) return null;
+    const g = this.model.geometry; const nA = g.attributes.normal; const pA = g.attributes.position;
+    const f = hit.faceRef; const a = new THREE.Vector3().fromBufferAttribute(pA, f.a), b = new THREE.Vector3().fromBufferAttribute(pA, f.b), c = new THREE.Vector3().fromBufferAttribute(pA, f.c);
+    const bc = new THREE.Vector3(); THREE.Triangle.getBarycoord(hit.point, a, b, c, bc);
+    const n = new THREE.Vector3().fromBufferAttribute(nA, f.a).multiplyScalar(bc.x)
+      .add(new THREE.Vector3().fromBufferAttribute(nA, f.b).multiplyScalar(bc.y))
+      .add(new THREE.Vector3().fromBufferAttribute(nA, f.c).multiplyScalar(bc.z)).normalize();
+    const cam = this.camera; const fwd = new THREE.Vector3(); cam.getWorldDirection(fwd);
+    if (n.dot(fwd) > 0) n.negate();
+    const depth = hit.point.clone().sub(cam.position).dot(fwd);
+    const wpp = 2 * depth * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) / this.r3d.h;
+    return { point: hit.point, normal: n, wpp, part: hit.part, uv: hit.uv };
   }
 
   // ----- render -----

@@ -13,15 +13,21 @@ import { BRUSH_PRESETS } from './engine/brushes.js';
 import { GENERATORS } from './engine/generators.js';
 import { h, icon, initTooltips, toast, modal, seg, pickFile, download, hex2rgb } from './ui/dom.js';
 import { buildUI } from './ui/panels.js';
+import { buildLUT, applyLUT } from './ui/curve.js';
+import { envFromFile } from './engine/env.js';
+import { WORLD_UNIT } from './engine/painter.js';
 import { saveProjectZip, loadProjectBlob, autosave, findAutosave, recoverAutosave, newUid, saveVersion, loadVersion } from './engine/project.js';
 import { listVersions, deleteVersion, persistStorage } from './engine/storage.js';
 
 const DEFAULT_BRUSH = {
   presetId: 'round-hard', alpha: 'round', size: 40, flow: 1, opacity: 1, hardness: 0.85, spacing: 0.08,
   angle: 0, angleMode: 0, angleJitter: 0, sizeJitter: 0, scatter: 0, flowJitter: 0, roundness: 1,
-  pressureSize: true, pressureFlow: false, pressureOpacity: false, minSize: 0.15, curve: 1,
+  pressureSize: true, pressureFlow: false, pressureOpacity: false, minSize: 0.15, pcurve: [0.25, 0.25, 0.75, 0.75],
   smoothing: 0.25, grain: 0, grainScale: 24, pixel: false, angleFade: 0.15,
+  projection: 'screen', worldSize: false, smart: 0, smartTh: 0.5, smartSoft: 0.12, smartInv: false,
+  hueJ: 0, satJ: 0, valJ: 0, tiltAngle: false, twistAngle: false, tiltRound: false,
 };
+const KEEP_KEYS = ['size', 'opacity', 'pcurve', 'smoothing', 'minSize', 'projection', 'worldSize', 'tiltAngle', 'twistAngle', 'tiltRound', 'smart', 'smartTh', 'smartSoft', 'smartInv', 'hueJ', 'satJ', 'valJ'];
 
 class App {
   constructor() {
@@ -162,13 +168,13 @@ class App {
   }
   applyPreset(id) {
     const p = BRUSH_PRESETS.find((b) => b.id === id); if (!p) return;
-    const keep = { size: this.S.brush.size, opacity: this.S.brush.opacity, curve: this.S.brush.curve, smoothing: this.S.brush.smoothing, minSize: this.S.brush.minSize };
+    const keep = {}; for (const k of KEEP_KEYS) keep[k] = this.S.brush[k];
     this.S.brush = { ...DEFAULT_BRUSH, ...keep, ...p, presetId: id };
     delete this.S.brush.id; delete this.S.brush.name;
     this.painter.setBrush(this.S.brush);
     this.ui?.refreshBrush();
   }
-  brushChanged() { this.painter.setBrush(this.S.brush); }
+  brushChanged() { this.painter.setBrush(this.S.brush); this.pLUT = buildLUT(this.S.brush.pcurve || DEFAULT_BRUSH.pcurve); }
   setColor(hex, which = 1) { if (which === 1) this.S.color = hex; else this.S.color2 = hex; this.ui.refreshSwatches(); }
   swapColors() { [this.S.color, this.S.color2] = [this.S.color2, this.S.color]; this.ui.refreshSwatches(); this.ui.colorPicker?.set(this.S.color); }
 
@@ -244,6 +250,33 @@ class App {
     URL.revokeObjectURL(img.src);
   }
 
+  async genAction(L, id) {
+    if (id === 'cam') {
+      const d = this.viewport.camera.position.clone().sub(this.viewport.orbit.target).normalize();
+      const before = { ...L.params };
+      L.params.vaz = Math.round(Math.atan2(d.x, d.z) * 180 / Math.PI); L.params.vel = Math.round(Math.asin(d.y) * 180 / Math.PI);
+      this.tex.regenerate(L); this.ui.refreshProps();
+      const after = { ...L.params };
+      this.pushStruct('Ângulo', () => { L.params = { ...before }; this.tex.regenerate(L); this.ui.refreshProps(); }, () => { L.params = { ...after }; this.tex.regenerate(L); this.ui.refreshProps(); });
+      this.dirtyDoc();
+    } else if (id === 'load') {
+      const f = await pickFile('.hdr,image/*'); if (!f) return;
+      try {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        L.envTex?.dispose(); L.envTex = await envFromFile(f.name, bytes); L.envName = f.name; L.envFile = { name: f.name, bytes };
+        L.params.env = 'custom'; this.tex.regenerate(L); this.ui.refreshProps(); this.dirtyDoc(); toast('Ambiente carregado', 'ok');
+      } catch (e) { console.error(e); toast('Não consegui ler esse arquivo: ' + e.message, 'err'); }
+    }
+  }
+  exportStyle() {
+    const r = { ...this.tex.retro }; download(new Blob([JSON.stringify({ app: 'PaintRetro', kind: 'style', style: r }, null, 2)], { type: 'application/json' }), 'estilo-do-jogo.json');
+  }
+  async importStyle() {
+    const f = await pickFile('.json'); if (!f) return;
+    try { const j = JSON.parse(await f.text()); Object.assign(this.tex.retro, j.style || j); this.tex.makeDisplay(); this.tex.dirty = true; this.ui.refreshOutput(); this.ui.refreshView(); this.dirtyDoc(); toast('Estilo carregado', 'ok'); }
+    catch (e) { toast('Arquivo de estilo inválido', 'err'); }
+  }
+
   pushStruct(label, undo, redo, dispose) { this.history.push({ label, undo, redo, dispose, mem: 0 }); }
   undo() { if (this.stroking) return; this.history.undo(); this.tex.changed(); this.ui.refreshProps(); }
   redo() { if (this.stroking) return; this.history.redo(); this.tex.changed(); this.ui.refreshProps(); }
@@ -297,7 +330,8 @@ class App {
     const vp = this.viewport;
     if (region.kind === '3d') {
       if (vp.depthDirty) vp.renderDepth();
-      return { mode: '3d', camera: vp.camera, w: region.r.w, h: region.r.h, depthTex: vp.depthRT.depthTexture, sym: this.S.sym, restrict: this.S.restrict && this.anySelected() };
+      const right = new THREE.Vector3().setFromMatrixColumn(vp.camera.matrixWorld, 0);
+      return { mode: '3d', camera: vp.camera, w: region.r.w, h: region.r.h, depthTex: vp.depthRT.depthTexture, sym: this.S.sym, restrict: this.S.restrict && this.anySelected(), right, hit: (x, gy) => vp.surfaceHit(x, region.r.h - gy) };
     }
     return { mode: '2d', w: region.r.w, h: region.r.h, view2D: vp.view2DTransform(), sym: this.S.sym, restrict: this.S.restrict && this.anySelected() };
   }
@@ -305,7 +339,18 @@ class App {
   pressure(e) {
     if (e.pointerType !== 'pen') return 1;
     const p = Math.max(0.001, e.pressure || 0);
-    return Math.pow(p, this.S.brush.curve || 1);
+    if (!this.pLUT) this.pLUT = buildLUT(this.S.brush.pcurve || DEFAULT_BRUSH.pcurve);
+    return Math.max(0.001, applyLUT(this.pLUT, p));
+  }
+  penInfo(e, pt) {
+    if (e.pointerType !== 'pen') return pt;
+    let az = null, alt = null;
+    if (e.azimuthAngle != null && e.altitudeAngle != null) { az = e.azimuthAngle; alt = e.altitudeAngle; }
+    else if (e.tiltX || e.tiltY) { az = Math.atan2(e.tiltY, e.tiltX); alt = Math.PI / 2 - Math.max(Math.abs(e.tiltX), Math.abs(e.tiltY)) * Math.PI / 180; }
+    if (az != null) pt.az = -az;
+    if (alt != null) pt.alt = alt;
+    if (e.twist) pt.tw = -e.twist * Math.PI / 180;
+    return pt;
   }
 
   bindInput() {
@@ -333,7 +378,7 @@ class App {
       this.toolDown(tool, reg, e);
     });
     el.addEventListener('pointermove', (e) => {
-      this.ui.setPressure(e.pointerType === 'pen' ? e.pressure : null);
+      this.ui.setPressure(e.pointerType === 'pen' ? e.pressure : null, e.pointerType === 'pen' ? this.pressure(e) : null);
       const reg = vp.regionAt(e.clientX, e.clientY);
       this.moveCursor(e, reg);
       if (nav) {
@@ -357,7 +402,7 @@ class App {
         const r = this.stroke.reg.r; const rect = vp.renderer.domElement.getBoundingClientRect();
         for (const ce of (evs.length ? evs : [e])) {
           const x = ce.clientX - rect.left - r.x, y = ce.clientY - rect.top;
-          this.painter.move({ x, y: r.h - y, p: this.pressure(ce) });
+          this.painter.move(this.penInfo(ce, { x, y: r.h - y, p: this.pressure(ce) }));
         }
         this.stroke.moved = true;
       } else if ((this.S.tool === 'select' || this.S.tool === 'fill') && reg?.kind === '3d') {
@@ -392,9 +437,9 @@ class App {
     if (tool === 'brush' || tool === 'eraser') {
       const info = this.ensureStrokeTarget(); if (!info) return;
       const erase = tool === 'eraser';
-      this.tex.beginLiveStroke(new THREE.Vector3(...hex2rgb(this.S.color)), erase);
+      this.tex.beginLiveStroke(this.jitterColor(this.S.color), erase);
       this.painter.setBrush(this.S.brush);
-      const pt = { x: reg.x, y: reg.gy, p: this.pressure(e) };
+      const pt = this.penInfo(e, { x: reg.x, y: reg.gy, p: this.pressure(e) });
       this.stroke = { reg, erase, moved: false };
       this.stroking = true;
       this.painter.begin(this.strokeCtx(reg), pt);
@@ -424,6 +469,19 @@ class App {
     }
   }
 
+  jitterColor(hex) {
+    const b = this.S.brush; const c = new THREE.Color(...hex2rgb(hex));
+    if (b.hueJ || b.satJ || b.valJ) {
+      const hsl = {}; c.getHSL(hsl);
+      hsl.h = (hsl.h + (Math.random() - 0.5) * b.hueJ * 0.5 + 1) % 1;
+      hsl.s = Math.max(0, Math.min(1, hsl.s + (Math.random() - 0.5) * b.satJ));
+      hsl.l = Math.max(0, Math.min(1, hsl.l + (Math.random() - 0.5) * b.valJ * 0.6));
+      c.setHSL(hsl.h, hsl.s, hsl.l);
+    }
+    return new THREE.Vector3(c.r, c.g, c.b);
+  }
+  get maps() { return { ao: this.tex.aoMap?.texture, edge: this.tex.edgeMap?.texture }; }
+
   pickColorAt(reg) {
     let uv = null;
     if (reg.kind === '3d') { const hit = this.viewport.pick(reg.x, reg.y); uv = hit?.uv; }
@@ -437,7 +495,7 @@ class App {
   endStroke() {
     this.stroking = false; this.painter.end();
     // flush pending dabs before committing
-    if (this.painter.pending) this.painter.flush(this.tex.strokeRT, this.partsTex);
+    if (this.painter.pending) this.painter.flush(this.tex.strokeRT, this.partsTex, this.maps);
     const reg = this.stroke.reg;
     this.lastStrokeEnd = { kind: reg.kind, x: this.painter.last.x, y: this.painter.last.y };
     this.commitStroke(this.stroke.erase ? 'Borracha' : 'Pincelada');
@@ -463,7 +521,11 @@ class App {
   }
   placeCursor(cx, cy, force) {
     const rect = this.ui.viewEl.getBoundingClientRect();
-    const d = this.S.brush.size; const c = this.ui.cursor;
+    let d = this.S.brush.size; const c = this.ui.cursor;
+    if (this.S.brush.worldSize && this.model) {
+      const reg = this.viewport.regionAt(cx, cy);
+      if (reg?.kind === '3d') { const now = performance.now(); if (!this._wsT || now - this._wsT > 50) { this._wsT = now; this._wsHit = this.viewport.surfaceHit(reg.x, reg.y); } if (this._wsHit) d = this.S.brush.size * WORLD_UNIT / this._wsHit.wpp; }
+    }
     c.style.display = 'block'; c.style.width = c.style.height = d + 'px';
     c.style.left = (cx - rect.left) + 'px'; c.style.top = (cy - rect.top) + 'px';
     c.style.borderRadius = this.S.brush.alpha === 'square' ? '2px' : '50%';
@@ -616,7 +678,7 @@ class App {
     requestAnimationFrame(this.loop);
     const t = this.tex;
     if (this.model && t.ready) {
-      if (this.painter.pending) { this.painter.flush(t.strokeRT, this.partsTex); t.dirty = true; }
+      if (this.painter.pending) { this.painter.flush(t.strokeRT, this.partsTex, this.maps); t.dirty = true; }
       if (t.dirty) { t.composite(); this.viewport.needsRender = true; }
     }
     if (this.viewport.needsRender) this.viewport.render();

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { NOISE, UV_VERT } from './glsl.js';
+import { envTexture } from './env.js';
 
 // Procedural generators evaluated in UV space using exact object-space position
 // (seamless across UV seams), baked AO and the sharp-edge distance map.
@@ -11,25 +12,42 @@ export const GENERATORS = {
     body: `return vec4(p_color, 1.0);`,
   },
   light: {
-    name: 'Luz pintada', icon: 'sun', blend: 3, opacity: 0.8,
-    desc: 'Ilumina o modelo como pintura à mão: luz e sombra viram cor na textura.',
+    name: 'Luz estilizada', icon: 'sun', blend: 3, opacity: 0.85,
+    desc: 'Luz limpa de cel-shading gravada na cor: rampa de 3 tons, terminador nítido, rim light e brilho estilizado. No modo Sobrepor, meio-tom cinza = cor original.',
     params: [
       { k: 'light', t: 'color', v: '#fff1cf', label: 'Luz' },
-      { k: 'shadow', t: 'color', v: '#3a3350', label: 'Sombra' },
-      { k: 'az', t: 'range', v: 35, min: -180, max: 180, step: 1, label: 'Direção', unit: '°' },
-      { k: 'el', t: 'range', v: 55, min: -10, max: 90, step: 1, label: 'Altura', unit: '°' },
-      { k: 'wrap', t: 'range', v: 0.3, min: 0, max: 1, step: 0.01, label: 'Suavidade' },
-      { k: 'steps', t: 'range', v: 0, min: 0, max: 8, step: 1, label: 'Faixas (cel)' },
-      { k: 'ao', t: 'range', v: 0.6, min: 0, max: 1, step: 0.01, label: 'Oclusão' },
+      { k: 'mid', t: 'color', v: '#86817c', label: 'Meio-tom' },
+      { k: 'shadow', t: 'color', v: '#2c2640', label: 'Sombra' },
+      { k: 'az', t: 'range', v: -45, min: -180, max: 180, step: 1, label: 'Direção', unit: '°' },
+      { k: 'el', t: 'range', v: 45, min: -10, max: 90, step: 1, label: 'Altura', unit: '°' },
+      { k: 'term', t: 'range', v: 0.15, min: -0.8, max: 0.8, step: 0.01, label: 'Posição do terminador' },
+      { k: 'hard', t: 'range', v: 0.75, min: 0, max: 1, step: 0.01, label: 'Dureza do terminador' },
+      { k: 'midW', t: 'range', v: 0.35, min: 0, max: 1, step: 0.01, label: 'Largura do meio-tom' },
+      { k: 'steps', t: 'range', v: 0, min: 0, max: 6, step: 1, label: 'Faixas cel extras' },
+      { k: 'rim', t: 'range', v: 0.35, min: 0, max: 1, step: 0.01, label: 'Rim light' },
+      { k: 'rimW', t: 'range', v: 0.25, min: 0.02, max: 0.8, step: 0.01, label: 'Largura do rim' },
+      { k: 'spec', t: 'range', v: 0.25, min: 0, max: 1, step: 0.01, label: 'Brilho estilizado' },
+      { k: 'specS', t: 'range', v: 0.12, min: 0.01, max: 0.6, step: 0.01, label: 'Tamanho do brilho' },
+      { k: 'ao', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Oclusão' },
     ],
     body: `
       vec3 L = dirFromAngles(p_az, p_el);
       float d = dot(N, L);
-      float t = clamp((d + p_wrap) / (1.0 + p_wrap), 0.0, 1.0);
-      t = smoothstep(0.0, 1.0, t);
-      t = post(t, p_steps);
-      t *= mix(1.0, AO, p_ao);
-      return vec4(mix(p_shadow, p_light, t), 1.0);`,
+      float sw = mix(0.6, 0.01, p_hard);
+      float lit = smoothstep(p_term - sw, p_term + sw, d);
+      float midE = p_term + p_midW*(1.0 - p_term);
+      float hi = smoothstep(midE - sw, midE + sw, d);
+      if(p_steps > 0.5){ float t = clamp((d - p_term)/(1.0 - p_term), 0.0, 1.0); float q = floor(t*(p_steps+1.0))/(p_steps+1.0); hi = mix(hi, q, 0.6)*lit; }
+      vec3 col = mix(p_shadow, p_mid, lit);
+      col = mix(col, p_light, hi);
+      float ao = mix(1.0, smoothstep(0.25, 0.85, AO), p_ao);
+      col = mix(p_shadow, col, ao);
+      vec3 Lb = normalize(vec3(-L.x, 0.35, -L.z) + 1e-4);
+      float rimM = smoothstep(1.0 - p_rimW, 1.0 - p_rimW + sw*0.5 + 0.01, dot(N, Lb));
+      col = mix(col, p_light, rimM * p_rim);
+      float sp = smoothstep(1.0 - p_specS, 1.0 - p_specS + sw*0.2 + 0.005, dot(N, normalize(L*1.3 + vec3(0.0,0.2,0.0))));
+      col = mix(col, vec3(1.0), sp * p_spec);
+      return vec4(col, 1.0);`,
   },
   gradient: {
     name: 'Gradiente', icon: 'blend', blend: 4, opacity: 0.7,
@@ -160,6 +178,39 @@ export const GENERATORS = {
       if(p_steps > 1.5){ float l = dot(col, vec3(0.299,0.587,0.114)); float qv = post(l, p_steps); col *= qv/max(l,1e-3); }
       return vec4(col, 1.0);`,
   },
+  hdr: {
+    name: 'Reflexo HDR', icon: 'aperture', blend: 0, opacity: 1,
+    desc: 'Grava o reflexo de um ambiente HDR na cor (metal cromado, pintado). Use máscara para limitar ao metal.',
+    params: [
+      { k: 'env', t: 'env', v: 'studio', label: 'Ambiente' },
+      { k: 'tint', t: 'color', v: '#c9d1da', label: 'Cor do metal' },
+      { k: 'exposure', t: 'range', v: 1.1, min: 0.1, max: 4, step: 0.01, label: 'Exposição' },
+      { k: 'blur', t: 'range', v: 0.25, min: 0, max: 1, step: 0.01, label: 'Rugosidade (borrar)' },
+      { k: 'rot', t: 'range', v: 0, min: -180, max: 180, step: 1, label: 'Girar ambiente', unit: '°' },
+      { k: 'vaz', t: 'range', v: 30, min: -180, max: 180, step: 1, label: 'Visto de (direção)', unit: '°' },
+      { k: 'vel', t: 'range', v: 20, min: -89, max: 89, step: 1, label: 'Visto de (altura)', unit: '°' },
+      { k: 'contrast', t: 'range', v: 1.1, min: 0.3, max: 3, step: 0.01, label: 'Contraste' },
+      { k: 'fresnel', t: 'range', v: 0.4, min: 0, max: 1, step: 0.01, label: 'Fresnel' },
+      { k: 'edge', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Brilho na quina' },
+      { k: 'ao', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Oclusão' },
+      { k: 'steps', t: 'range', v: 0, min: 0, max: 8, step: 1, label: 'Faixas' },
+    ],
+    actions: [{ id: 'cam', label: 'Usar ângulo da câmera', icon: 'camera' }, { id: 'load', label: 'Carregar HDR / panorama', icon: 'image-plus' }],
+    body: `
+      vec3 V = dirFromAngles(p_vaz, p_vel);
+      vec3 R = reflect(-V, N);
+      float a = radians(p_rot); R = vec3(cos(a)*R.x + sin(a)*R.z, R.y, -sin(a)*R.x + cos(a)*R.z);
+      vec2 euv = vec2(atan(R.x, -R.z)/6.2831853 + 0.5, 0.5 + asin(clamp(R.y,-1.0,1.0))/3.14159265);
+      vec3 env = textureLod(p_env, euv, p_blur*7.0).rgb * p_exposure;
+      env = 1.0 - exp(-env*1.4);
+      env = clamp((env - 0.5)*p_contrast + 0.5, 0.0, 1.0);
+      float fr = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+      vec3 col = env * mix(p_tint, vec3(1.0), fr*p_fresnel);
+      col = mix(col, vec3(1.0), smoothstep(0.75, 0.98, E.r)*p_edge);
+      col *= mix(1.0, AO, p_ao);
+      if(p_steps > 1.5){ float l = dot(col, vec3(0.299,0.587,0.114)); float q = post(l, p_steps); col *= q/max(l,1e-3); }
+      return vec4(col, 1.0);`,
+  },
   dust: {
     name: 'Poeira', icon: 'wind', blend: 0, opacity: 0.8,
     params: [
@@ -256,7 +307,7 @@ export const GENERATORS = {
   },
 };
 
-export const GEN_ORDER = ['light', 'metal', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
+export const GEN_ORDER = ['light', 'hdr', 'metal', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
 
 export function defaultParams(type) {
   const g = GENERATORS[type]; const o = {};
@@ -274,9 +325,9 @@ export function generatorMaterial(type) {
   if (cache[type]) return cache[type];
   const g = GENERATORS[type];
   const all = [...g.params, ...(g.extra || [])];
-  const decl = all.map((p) => `uniform ${p.t === 'color' ? 'vec3' : 'float'} p_${p.k};`).join('\n');
+  const decl = all.map((p) => `uniform ${p.t === 'color' ? 'vec3' : p.t === 'env' ? 'sampler2D' : 'float'} p_${p.k};`).join('\n');
   const uniforms = { uAO: { value: null }, uEdge: { value: null } };
-  for (const p of all) uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : 0 };
+  for (const p of all) uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : p.t === 'env' ? null : 0 };
   const mat = new THREE.ShaderMaterial({
     vertexShader: UV_VERT,
     fragmentShader: `
@@ -302,11 +353,12 @@ export function generatorMaterial(type) {
   return mat;
 }
 
-export function applyParams(mat, type, params) {
+export function applyParams(mat, type, params, layer) {
   const g = GENERATORS[type];
   for (const p of [...g.params, ...(g.extra || [])]) {
     const v = params[p.k] ?? p.v;
-    if (p.t === 'color') mat.uniforms['p_' + p.k].value.copy(hexToVec3(v));
+    if (p.t === 'env') mat.uniforms['p_' + p.k].value = (v === 'custom' && layer?.envTex) ? layer.envTex : envTexture(v === 'custom' ? 'studio' : v);
+    else if (p.t === 'color') mat.uniforms['p_' + p.k].value.copy(hexToVec3(v));
     else mat.uniforms['p_' + p.k].value = +v;
   }
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { zip, unzip, deflate, inflate, strToU8, strFromU8 } from 'three/examples/jsm/libs/fflate.module.js';
 import { loadModelBuffer, makeDemoModel } from './model.js';
+import { envFromFile } from './env.js';
 import { kvGet, kvSet, kvDelPrefix, addVersion, getVersion } from './storage.js';
 
 export const FORMAT_VERSION = 2;
@@ -38,6 +39,7 @@ export function collectMeta(app) {
       id: L.id, name: L.name, type: L.type, genType: L.genType, adjType: L.adjType, params: L.params, visible: L.visible, opacity: L.opacity, blend: L.blend,
       parent: L.parent ?? null, collapsed: !!L.collapsed,
       content: L.type === 'paint' ? `layers/${L.id}.bin` : null, mask: L.mask ? `layers/${L.id}_mask.bin` : null,
+      env: L.envFile ? { name: L.envFile.name, path: `layers/${L.id}_env.bin` } : null,
     })),
   };
 }
@@ -53,6 +55,7 @@ export async function saveProjectZip(app, onProgress) {
       const e = meta.layers.find((x) => x.id === L.id); const path = e[key]; if (!path) continue;
       const { bytes, dtype } = readRT(app, L[key]); files[path] = [bytes, { level: 4 }]; types[path] = dtype;
     }
+    if (L.envFile) files[`layers/${L.id}_env.bin`] = [L.envFile.bytes, { level: 0 }];
     onProgress?.(++i / app.tex.layers.length * 0.5);
   }
   meta.dtypes = types;
@@ -67,11 +70,11 @@ export async function loadProjectBlob(app, blob) {
   const meta = JSON.parse(strFromU8(z['project.json']));
   let modelBuf = null;
   if (!meta.model.demo) { const m = z[meta.model.file]; modelBuf = m.buffer.slice(m.byteOffset, m.byteOffset + m.byteLength); }
-  await applyProject(app, meta, async (path) => z[path] ? { bytes: z[path], dtype: meta.dtypes?.[path] || 'u8' } : null, modelBuf);
+  await applyProject(app, meta, async (path) => z[path] ? { bytes: z[path], dtype: meta.dtypes?.[path] || 'u8' } : null, modelBuf, async (path) => z[path] || null);
 }
 
 // ---------- shared rebuild ----------
-export async function applyProject(app, meta, getLayerBytes, modelBuf) {
+export async function applyProject(app, meta, getLayerBytes, modelBuf, getRaw) {
   if (meta.version > FORMAT_VERSION) throw new Error('projeto feito numa versão mais nova do PaintRetro');
   let model;
   if (meta.model.demo) { model = makeDemoModel(); app.source = null; }
@@ -90,6 +93,7 @@ export async function applyProject(app, meta, getLayerBytes, modelBuf) {
     idMap.set(e.id, L);
     if (e.content) { const b = await getLayerBytes(e.content); if (b) uploadBytes(app, b.bytes, b.dtype, size, L.content); }
     if (e.mask) { t.addMask(L, 1); const b = await getLayerBytes(e.mask); if (b) uploadBytes(app, b.bytes, b.dtype, size, L.mask); }
+    if (e.env && getRaw) { try { const bytes = await getRaw(e.env.path); if (bytes) { L.envTex = await envFromFile(e.env.name, bytes); L.envName = e.env.name; L.envFile = { name: e.env.name, bytes }; } } catch (err) { console.warn(err); } }
     t.layers.push(L);
   }
   for (const L of t.layers) { if (L._oldParent != null) L.parent = idMap.get(L._oldParent)?.id ?? null; delete L._oldParent; }
@@ -128,6 +132,7 @@ export async function autosave(app) {
       L._saved[key] = sig; L._savedType = L._savedType || {}; L._savedType[key] = dtype; dtypes[e[key]] = dtype;
     }
   }
+  for (const L of app.tex.layers) if (L.envFile) { const k = `L:${uid}:layers/${L.id}_env.bin`; keep.add(k); if (L._envSaved !== L.envFile) { await kvSet(k, { raw: L.envFile.bytes }); L._envSaved = L.envFile; } }
   meta.dtypes = dtypes;
   await kvSet('current', meta);
   await kvDelPrefix('L:', keep); await kvDelPrefix('M:', keep);
@@ -144,7 +149,7 @@ export async function recoverAutosave(app, meta) {
     const rec = await kvGet(`L:${meta.uid}:${path}`); if (!rec) return null;
     const bytes = await inflateA(rec.data, { size: rec.len });
     return { bytes, dtype: rec.dtype };
-  }, buf);
+  }, buf, async (path) => (await kvGet(`L:${meta.uid}:${path}`))?.raw || null);
 }
 
 export async function clearAutosave() { await kvSet('current', null); }

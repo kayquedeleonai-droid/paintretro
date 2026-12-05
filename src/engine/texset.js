@@ -13,7 +13,7 @@ export class TextureSet {
     this.gpu = gpu; this.baker = baker;
     this.layers = []; this.activeId = null; this.editMask = false;
     this.size = 0; this.dirty = true; this.onChange = null; this.precision = 8;
-    this.retro = { enabled: false, res: 512, down: 1, posterize: 0, dither: 0, ditherAmt: 0.5, palette: false, palN: 32, pal: [] };
+    this.retro = { enabled: false, res: 512, down: 1, posterize: 0, dither: 0, ditherAmt: 0.5, palette: false, palN: 32, pal: [], bright: 0, contrast: 1, sat: 1, hue: 0, temp: 0, gamma: 1, sharpen: 0, noise: 0, noiseScale: 1, noiseMono: true, noiseSeed: 7 };
     this.stroke = { live: false, color: new THREE.Vector3(1, 1, 1), mode: 0, maskValue: 1, layerId: null };
     const N = THREE.NearestFilter;
     this.nOpts = { min: N, mag: N };
@@ -58,24 +58,47 @@ export class TextureSet {
       uniform sampler2D uSrc; uniform sampler2D uNear; uniform ivec2 uSrcSize; uniform vec2 uScale;
       uniform int uDown; uniform bool uRetro; uniform float uPost; uniform int uDither; uniform float uDAmt;
       uniform int uPalN; uniform vec3 uPal[64]; uniform float uBayer[64];
+      uniform float uBright; uniform float uContrast; uniform float uSat; uniform float uHue; uniform float uTemp; uniform float uGamma;
+      uniform float uSharpen; uniform float uNoise; uniform float uNoiseScale; uniform bool uNoiseMono; uniform float uNoiseSeed;
       vec3 fetchP(ivec2 p){
         p = clamp(p, ivec2(0), uSrcSize - 1);
         vec4 nm = texelFetch(uNear, p, 0);
         if(nm.b > 0.5){ ivec2 off = ivec2(floor(nm.rg*255.0 + 0.5)) - 128; return texelFetch(uSrc, p + off, 0).rgb; }
         return texelFetch(uSrc, p, 0).rgb;
       }
-      void main(){
-        vec2 o = gl_FragCoord.xy - 0.5;
+      vec3 sampleOut(vec2 o){
         vec3 c;
         if(uDown==0 || uScale.x <= 1.0){ c = fetchP(ivec2(floor((o + 0.5) * uScale))); }
         else {
-          int k = int(uScale.x + 0.5); int st = max(1, k/16); float n = 0.0; c = vec3(0.0);
+          int k = int(uScale.x + 0.5); int st = max(1, k/12); float n = 0.0; c = vec3(0.0);
           ivec2 b = ivec2(o) * k;
           for(int j=0;j<64;j+=1){ if(j>=k) break; if(j%st!=0) continue;
             for(int i=0;i<64;i+=1){ if(i>=k) break; if(i%st!=0) continue; c += fetchP(b + ivec2(i,j)); n += 1.0; } }
           c /= n;
         }
+        return c;
+      }
+      float h21(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+      vec3 hueRot(vec3 c, float a){ const vec3 k = vec3(0.57735); float ca = cos(a); return c*ca + cross(k, c)*sin(a) + k*dot(k, c)*(1.0-ca); }
+      void main(){
+        vec2 o = gl_FragCoord.xy - 0.5;
+        vec3 c = sampleOut(o);
         if(uRetro){
+          if(uSharpen > 0.0){
+            vec3 bl = (sampleOut(o+vec2(1,0)) + sampleOut(o-vec2(1,0)) + sampleOut(o+vec2(0,1)) + sampleOut(o-vec2(0,1))) * 0.25;
+            c = clamp(c + (c - bl)*uSharpen*1.5, 0.0, 1.0);
+          }
+          c = c + uBright;
+          c = (c - 0.5)*uContrast + 0.5;
+          float l = dot(c, vec3(0.299,0.587,0.114)); c = mix(vec3(l), c, uSat);
+          if(uHue != 0.0) c = hueRot(c, radians(uHue));
+          c += vec3(uTemp*0.08, 0.0, -uTemp*0.08);
+          c = pow(clamp(c, 0.0, 1.0), vec3(1.0/uGamma));
+          if(uNoise > 0.0){
+            vec2 np = floor(o / max(uNoiseScale, 1.0)) + uNoiseSeed*17.0;
+            vec3 n = uNoiseMono ? vec3(h21(np)) : vec3(h21(np), h21(np+31.7), h21(np+77.1));
+            c = clamp(c + (n - 0.5)*uNoise*0.25, 0.0, 1.0);
+          }
           ivec2 q = ivec2(o);
           float t = 0.0;
           if(uDither==1){ int x=q.x%4, y=q.y%4; t = (uBayer[(y*2)*8 + x*2] + 0.5)/16.0 - 0.5; }
@@ -93,6 +116,8 @@ export class TextureSet {
       uSrc: { value: null }, uNear: { value: null }, uSrcSize: { value: [1, 1] }, uScale: { value: new THREE.Vector2(1, 1) },
       uDown: { value: 1 }, uRetro: { value: false }, uPost: { value: 0 }, uDither: { value: 0 }, uDAmt: { value: 0.5 },
       uPalN: { value: 0 }, uPal: { value: pal }, uBayer: { value: BAYER8 },
+      uBright: { value: 0 }, uContrast: { value: 1 }, uSat: { value: 1 }, uHue: { value: 0 }, uTemp: { value: 0 }, uGamma: { value: 1 },
+      uSharpen: { value: 0 }, uNoise: { value: 0 }, uNoiseScale: { value: 1 }, uNoiseMono: { value: true }, uNoiseSeed: { value: 7 },
     });
     this.partFillMat = new THREE.ShaderMaterial({
       vertexShader: UV_VERT,
@@ -122,13 +147,13 @@ export class TextureSet {
     this.size = size; this.model = model; this.partsTex = parts;
     const g = this.gpu;
     this.near = this.baker.nearestMap(size);
-    const bakeSize = Math.min(size, 2048);
+    const bakeSize = Math.min(size, 4096);
     this.nearBake = bakeSize === size ? this.near : this.baker.nearestMap(bakeSize);
     onProgress?.('Calculando bordas…', 0.05);
     const edgeRaw = this.baker.edges(bakeSize, model.edgeGeometry, 0.14);
     this.edgeMap = this.padded(edgeRaw, this.nearBake, bakeSize); edgeRaw.dispose();
     onProgress?.('Calculando oclusão (AO)…', 0.1);
-    const aoRaw = await this.baker.ao(bakeSize, model.geometry, (p) => onProgress?.('Calculando oclusão (AO)…', 0.1 + p * 0.85));
+    const aoRaw = await this.baker.ao(bakeSize, model.geometry, (p) => onProgress?.('Calculando oclusão (AO)…', 0.1 + p * 0.85), this.aoDirs || 128);
     this.aoMap = this.padded(aoRaw, this.nearBake, bakeSize); aoRaw.dispose();
     this.compA = g.rt(size, size, { ...this.nOpts, type: g.halfType }); this.compB = g.rt(size, size, { ...this.nOpts, type: g.halfType });
     this.strokeRT = g.rt(size, size, { type: g.halfType, ...this.nOpts });
@@ -222,7 +247,7 @@ export class TextureSet {
   regenerate(L) {
     if (L.type !== 'gen') return;
     const mat = generatorMaterial(L.genType);
-    applyParams(mat, L.genType, L.params);
+    applyParams(mat, L.genType, L.params, L);
     mat.uniforms.uAO.value = this.aoMap.texture; mat.uniforms.uEdge.value = this.edgeMap.texture;
     this.gpu.runUV(mat, L.content, true, [0, 0, 0, 0]);
     L.rev++; this.dirty = true;
@@ -308,6 +333,8 @@ export class TextureSet {
     pm.uDown.value = down; pm.uRetro.value = retro;
     pm.uPost.value = r.posterize; pm.uDither.value = r.dither; pm.uDAmt.value = r.ditherAmt;
     pm.uPalN.value = retro && r.palette ? Math.min(r.pal.length, 64) : 0;
+    pm.uBright.value = r.bright ?? 0; pm.uContrast.value = r.contrast ?? 1; pm.uSat.value = r.sat ?? 1; pm.uHue.value = r.hue ?? 0; pm.uTemp.value = r.temp ?? 0; pm.uGamma.value = r.gamma ?? 1;
+    pm.uSharpen.value = r.sharpen ?? 0; pm.uNoise.value = r.noise ?? 0; pm.uNoiseScale.value = r.noiseScale ?? 1; pm.uNoiseMono.value = r.noiseMono !== false; pm.uNoiseSeed.value = r.noiseSeed ?? 7;
     r.pal.forEach((c, i) => { if (i < 64) pm.uPal.value[i].set(c[0], c[1], c[2]); });
   }
 
@@ -377,6 +404,25 @@ export class TextureSet {
     }
     const b = this.gpu.read(this.result, px, py, 1, 1);
     return [b[0] / 255, b[1] / 255, b[2] / 255];
+  }
+
+  setPrecision(bits) {
+    if (bits === this.precision) return;
+    this.precision = bits;
+    for (const L of this.layers) {
+      for (const key of ['content', 'mask']) {
+        if (!L[key]) continue;
+        const n = this.gpu.rt(this.size, this.size, this.lOpts); this.gpu.copy(L[key], n); L[key].dispose(); L[key] = n;
+      }
+      L.rev++;
+    }
+    this.changed();
+  }
+
+  vramEstimate() {
+    const px = this.size * this.size; let b = 0;
+    for (const L of this.layers) { const bpp = L.content.texture.type === THREE.HalfFloatType ? 8 : 4; b += px * bpp * (L.mask ? 2 : 1); }
+    b += px * 8 * 3 + px * 4 * 2; return b;
   }
 
   resample(src, dst) {

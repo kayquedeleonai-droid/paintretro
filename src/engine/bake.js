@@ -63,7 +63,7 @@ export class Baker {
     const g = this.gpu; const r = g.r;
     const acc = g.rt(size, size, { type: g.halfType });
     g.fill(acc, [0, 0, 0, 0]);
-    const smRes = 1024;
+    const smRes = 2048;
     const sm = new THREE.WebGLRenderTarget(smRes, smRes, { depthBuffer: true });
     sm.depthTexture = new THREE.DepthTexture(smRes, smRes, THREE.UnsignedIntType);
     const bs = geometry.boundingSphere; const R = bs.radius * 1.05;
