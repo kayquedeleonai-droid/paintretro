@@ -24,6 +24,7 @@ import { SMART_MATERIALS, FOLDER_DEFAULTS, userMaterials, saveUserMaterial, dele
 import { WORLD_UNIT } from './engine/painter.js';
 import { initPWA } from './pwa.js';
 import { UVPlacer } from './ui/uvplace.js';
+import { TEXLIB, TEX_CATS, libCanvas, refCanvas, userTextures, addUserTexture, deleteUserTexture, setTexLoaded } from './engine/texlib.js';
 import { saveProjectZip, loadProjectBlob, autosave, findAutosave, recoverAutosave, newUid, saveVersion, loadVersion } from './engine/project.js';
 import { listVersions, deleteVersion, persistStorage } from './engine/storage.js';
 
@@ -55,6 +56,7 @@ class App {
     this.gradient = new GradientTool(this.gpu);
     this.particles = new ParticleSim(this);
     this.uvPlacer = new UVPlacer(this);
+    setTexLoaded((ref) => { if (!this.tex?.ready) return; for (const L of this.tex.layers) if (L.type === 'gen' && L.params?.img === ref) this.tex.regenerate(L); this.tex.changed(); });
     this.selection = new Selection(this.gpu);
     this.history = new History(() => this.ui.refreshHistory());
     this.tex.onChange = () => { this.ui.refreshLayers(); };
@@ -434,6 +436,58 @@ class App {
     this.dirtyDoc();
   }
   // ---------------- smart materials ----------------
+  // ---------------- texture library ----------------
+  texRefCanvas(ref) { return refCanvas(ref); }
+  texUserList() { return userTextures(); }
+  texCats() { return TEX_CATS; }
+  texLibItems() { return TEXLIB; }
+  texInfo(ref) {
+    if (ref?.startsWith('lib:')) return TEXLIB.find((t) => t.id === ref.slice(4));
+    return { id: ref?.slice(5), name: this._userTexNames?.[ref?.slice(5)] || 'Minha textura', kind: 'tile' };
+  }
+  texApply(ref, name) {
+    if (!this.model) return toast('Abra um modelo primeiro.');
+    const A0 = this.tex.active; const G = A0?.type === 'group' ? A0 : null;
+    const L = this.addLayer('gen', 'texproj', { name: name || 'Textura', params: { img: ref } });
+    if (G && L) { L.parent = G.id; const T = this.tex; T.layers.splice(T.layers.indexOf(L), 1); T.layers.splice(T.layers.indexOf(G), 0, L); T.changed(); this.ui.refreshLayers(); }
+    toast(`"${name}" aplicada em triplanar${G ? ` dentro de "${G.name}"` : ''}. Ajuste repetições e mistura nas propriedades.`, 'ok', 4500);
+  }
+  async texStamp(ref) {
+    const c = await refCanvas(ref); if (!c) return;
+    this.useStamp(c, 'tex-' + ref.replace(/[^a-z0-9]/gi, ''), true);
+    this.setTool('stamp'); toast('Carimbo pronto: arraste no modelo (distância = tamanho, direção = giro). Também dá para pintar com o pincel.', 'info', 5000);
+  }
+  async texPlaceUV(ref, name) {
+    const c = await refCanvas(ref); if (!c) return;
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    this.uvPlacer.start(new File([blob], (name || 'textura') + '.png', { type: 'image/png' }));
+  }
+  async texDownload(ref, name) { const c = await refCanvas(ref); if (!c) return; const blob = await new Promise((r) => c.toBlob(r, 'image/png')); download(blob, (name || 'textura') + '.png'); }
+  async importUserTexture() {
+    const f = await pickFile('image/*'); if (!f) return;
+    await addUserTexture(f); toast(`"${f.name}" adicionada às suas texturas`, 'ok'); this.ui.refreshTexLib?.();
+  }
+  async removeUserTexture(id) { await deleteUserTexture(id); this.ui.refreshTexLib?.(); }
+  texMenu(anchor, ref, it) {
+    const isDecal = it?.kind === 'decal';
+    menu(anchor, [
+      ...(!isDecal ? [{ icon: 'box', label: 'Aplicar no modelo (triplanar)', run: () => this.texApply(ref, it?.name) }] : []),
+      { icon: 'stamp', label: isDecal ? 'Carimbar no modelo' : 'Usar como carimbo / pincel', run: () => this.texStamp(ref) },
+      { icon: 'image-plus', label: 'Posicionar na UV', run: () => this.texPlaceUV(ref, it?.name) },
+      { icon: 'download', label: 'Baixar PNG', run: () => this.texDownload(ref, it?.name) },
+      ...(ref.startsWith('user:') ? ['-', { icon: 'trash-2', label: 'Remover das minhas texturas', run: () => this.removeUserTexture(ref.slice(5)) }] : []),
+    ]);
+  }
+  // choose a texture (for the "Textura" parameter of a projected-texture layer)
+  async pickTexture(cb) {
+    const user = await userTextures();
+    const grid = h('div.texgrid', { style: { maxHeight: '60vh', overflow: 'auto' } });
+    const add = (ref, name) => { const th = h('canvas.texthumb', { width: 96, height: 96 }); const b = h('button.texitem', { onclick: () => { md.close(); cb(ref, name); } }, th, h('span', {}, name)); grid.append(b); refCanvas(ref).then((c) => c && th.getContext('2d').drawImage(c, 0, 0, 96, 96)); };
+    for (const t of user) add('user:' + t.id, t.name);
+    for (const t of TEXLIB.filter((t) => t.kind === 'tile')) add('lib:' + t.id, t.name);
+    const md = modal({ title: 'Escolher textura', icon: 'image', body: grid });
+  }
+
   // "baked shader" adjustment on top of a folder's content (metal / roughness / paint relief)
   addShaderLayer(G, params, name) {
     const T = this.tex; const L = T.createLayer('adjust', null, { adjType: 'pbr', params, name: name || 'Shader gravado' });

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { imageTexture } from './texlib.js';
 import { NOISE, UV_VERT } from './glsl.js';
 import { envTexture } from './env.js';
 
@@ -261,6 +262,46 @@ export const GENERATORS = {
       col *= mix(1.0, AO, p_ao);
       if(p_steps > 1.5){ float l = dot(col, vec3(0.299,0.587,0.114)); float qv = post(l, p_steps); col *= qv/max(l,1e-3); }
       return vec4(col, 1.0);`,
+  },
+  texproj: {
+    name: 'Textura projetada', icon: 'image', blend: 0, opacity: 1,
+    reliefDef: { rl: 0.4, rlSrc: 0, rlSize: 0.004, rlCav: 0.3 },
+    desc: 'Aplica uma textura da biblioteca (ou sua) no modelo. Triplanar: projeta de 3 lados e mistura nas quinas, sem depender da UV, então não aparecem os cortes da UV.',
+    params: [
+      { k: 'img', t: 'image', v: 'lib:concrete', label: 'Textura' },
+      { k: 'mode', t: 'select', v: 0, options: ['Triplanar (sem cortes de UV)', 'Pela UV', 'De cima (planar)'], label: 'Projeção' },
+      { k: 'scale', t: 'range', v: 1.5, min: 0.1, max: 20, step: 0.01, curve: 2, label: 'Repetições' },
+      { k: 'rot', t: 'range', v: 0, min: -180, max: 180, step: 1, label: 'Girar', unit: '°' },
+      { k: 'ou', t: 'range', v: 0, min: 0, max: 1, step: 0.001, label: 'Deslocar X' },
+      { k: 'ov', t: 'range', v: 0, min: 0, max: 1, step: 0.001, label: 'Deslocar Y' },
+      { k: 'sharp', t: 'range', v: 6, min: 1, max: 32, step: 0.5, label: 'Mistura nas quinas (dura × suave)' },
+      { k: 'breakup', t: 'range', v: 0, min: 0, max: 1, step: 0.01, label: 'Quebrar repetição' },
+      { k: 'tint', t: 'color', v: '#ffffff', label: 'Tingir' },
+      { k: 'tintA', t: 'range', v: 0, min: 0, max: 1, step: 0.01, label: 'Força do tingir' },
+      { k: 'bright', t: 'range', v: 0, min: -0.5, max: 0.5, step: 0.01, label: 'Brilho' },
+      { k: 'contrast', t: 'range', v: 1, min: 0, max: 3, step: 0.01, label: 'Contraste' },
+      { k: 'sat', t: 'range', v: 1, min: 0, max: 2, step: 0.01, label: 'Saturação' },
+      { k: 'seed', t: 'seed', v: 1, label: 'Semente' },
+    ],
+    body: `
+      float a = radians(p_rot); mat2 R = mat2(cos(a), -sin(a), sin(a), cos(a));
+      vec2 off = vec2(p_ou, p_ov);
+      vec4 tx;
+      if (p_mode > 1.5) tx = texture(p_img, R * (P.xz * 0.5 * p_scale) + off);
+      else if (p_mode > 0.5) tx = texture(p_img, R * (UV * p_scale) + off);
+      else {
+        vec3 w = pow(abs(N), vec3(p_sharp)); w /= (w.x + w.y + w.z + 1e-5);
+        vec3 q = P * 0.5 * p_scale;
+        // breakup: each projection gets a slowly varying offset so the repetition is less visible
+        vec2 bo = p_breakup > 0.001 ? (vec2(fbm(P*0.7 + SEED, 2), fbm(P*0.7 + SEED + 5.3, 2))) * p_breakup * 0.6 : vec2(0.0);
+        tx = texture(p_img, R * q.zy + off + bo) * w.x + texture(p_img, R * q.xz + off + bo + 0.37) * w.y + texture(p_img, R * q.xy + off + bo + 0.71) * w.z;
+      }
+      vec3 c = tx.rgb;
+      float l = dot(c, vec3(0.299,0.587,0.114));
+      c = mix(vec3(l), c, p_sat);
+      c = (c - 0.5) * p_contrast + 0.5 + p_bright;
+      c = mix(c, c * p_tint * 1.6, p_tintA);
+      return vec4(clamp(c, 0.0, 1.0), tx.a);`,
   },
   pbrmat: {
     name: 'Material (metal / rugosidade)', icon: 'gem', blend: 0, opacity: 1,
@@ -977,7 +1018,7 @@ export const NO_RELIEF = new Set(['light', 'gradient', 'fill', 'ao']);
 export const EDGE_GENS = new Set(['dirt', 'rust', 'dust', 'moss', 'grunge', 'edgewear', 'peel', 'snow', 'burn']);
 
 export const MASK_ORDER = ['m_edges', 'm_cavity', 'm_ao', 'm_dir', 'm_height', 'm_streak', 'm_noise', 'm_hp', 'dirt', 'rust', 'dust', 'edgewear', 'grunge', 'scratches', 'moss', 'snow', 'peel', 'burn'];
-export const GEN_ORDER = ['hpdetail', 'light', 'pbrmat', 'hdr', 'metal', 'diag', 'brushed', 'burn', 'peel', 'camo', 'wood', 'rope', 'fabric', 'moss', 'snow', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
+export const GEN_ORDER = ['hpdetail', 'light', 'texproj', 'pbrmat', 'hdr', 'metal', 'diag', 'brushed', 'burn', 'peel', 'camo', 'wood', 'rope', 'fabric', 'moss', 'snow', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
 
 export function defaultParams(type) {
   const g = GENERATORS[type]; const o = {};
@@ -998,9 +1039,9 @@ export function generatorMaterial(type, asMask = false) {
   const g = GENERATORS[type];
   const all = [...g.params, ...(g.extra || []), ...EDGE_PARAMS, ...RELIEF_PARAMS];
   const relief = !asMask && !NO_RELIEF.has(type) && !g.mask;
-  const decl = all.map((p) => p.t === 'points' ? `uniform vec4 p_${p.k}[16]; uniform float p_${p.k}N;` : `uniform ${p.t === 'color' ? 'vec3' : p.t === 'env' ? 'sampler2D' : 'float'} p_${p.k};`).join('\n');
+  const decl = all.map((p) => p.t === 'points' ? `uniform vec4 p_${p.k}[16]; uniform float p_${p.k}N;` : `uniform ${p.t === 'color' ? 'vec3' : (p.t === 'env' || p.t === 'image') ? 'sampler2D' : 'float'} p_${p.k};`).join('\n');
   const uniforms = { uAO: { value: null }, uEdge: { value: null }, uTile: { value: false }, uHP: { value: null }, uSM: { value: null }, uLVP: { value: new THREE.Matrix4() }, uSMOn: { value: false }, uSMTexel: { value: 1 / 2048 }, uSMBias: { value: 0.002 }, uSMEps: { value: 0.0004 }, uRlL: { value: new THREE.Vector3(-0.5, 0.7, 0.5).normalize() } };
-  for (const p of all) { if (p.t === 'points') { uniforms['p_' + p.k] = { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }; uniforms['p_' + p.k + 'N'] = { value: 0 }; } else uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : p.t === 'env' ? null : 0 }; }
+  for (const p of all) { if (p.t === 'points') { uniforms['p_' + p.k] = { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }; uniforms['p_' + p.k + 'N'] = { value: 0 }; } else uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : (p.t === 'env' || p.t === 'image') ? null : 0 }; }
   const mat = new THREE.ShaderMaterial({
     vertexShader: UV_VERT,
     fragmentShader: `
@@ -1056,20 +1097,25 @@ export function generatorMaterial(type, asMask = false) {
         } else c = gen();
         ${relief ? `
         if (p_rl > 0.001 && !uTile) {
-          vec3 P0 = vPos; float e = p_rlSize;
+          vec3 P0 = vPos; vec2 U0 = vUv; float e = p_rlSize;
           #define RLH(v) (p_rlSrc < 0.5 ? dot((v).rgb, vec3(0.299,0.587,0.114)) * (v).a : (p_rlSrc < 1.5 ? (1.0 - dot((v).rgb, vec3(0.299,0.587,0.114))) * (v).a : (p_rlSrc < 2.5 ? (v).a : 1.0 - (v).a)))
+          // step along the surface tangents (from the UV layout), moving P and UV together, so both 3D and UV-based patterns get relief
+          vec2 tsz = 1.0 / max(abs(vec2(dFdx(vUv).x, dFdy(vUv).y)), vec2(1e-7));
+          vec3 dPdu = dFdx(vPos) * tsz.x, dPdv = dFdy(vPos) * tsz.y;
+          float lu = max(length(dPdu), 1e-6), lv = max(length(dPdv), 1e-6);
+          float su = e / lu, sv = e / lv;
+          vec3 Tu = dPdu / lu, Bv = dPdv / lv;
           float h0 = RLH(c);
-          P = P0 + vec3(e,0.0,0.0); vec4 t1 = gen(); float hx = RLH(t1);
-          P = P0 + vec3(0.0,e,0.0); vec4 t2 = gen(); float hy = RLH(t2);
-          P = P0 + vec3(0.0,0.0,e); vec4 t3 = gen(); float hz = RLH(t3);
+          P = P0 + dPdu * su; UV = U0 + vec2(su, 0.0); vec4 t1 = gen(); float hu = RLH(t1);
+          P = P0 + dPdv * sv; UV = U0 + vec2(0.0, sv); vec4 t2 = gen(); float hv = RLH(t2);
           float lap = 0.0;
           if (p_rlCav > 0.001) {
-            P = P0 - vec3(e,0.0,0.0); vec4 t4 = gen(); P = P0 - vec3(0.0,e,0.0); vec4 t5 = gen(); P = P0 - vec3(0.0,0.0,e); vec4 t6 = gen();
-            lap = (hx + hy + hz + RLH(t4) + RLH(t5) + RLH(t6)) / 6.0 - h0;
+            P = P0 - dPdu * su; UV = U0 - vec2(su, 0.0); vec4 t4 = gen(); P = P0 - dPdv * sv; UV = U0 - vec2(0.0, sv); vec4 t5 = gen();
+            lap = (hu + hv + RLH(t4) + RLH(t5)) * 0.25 - h0;
           }
-          P = P0;
-          vec3 grad = vec3(hx - h0, hy - h0, hz - h0) / e;
-          vec3 gT = grad - N * dot(grad, N);
+          P = P0; UV = U0;
+          vec3 gT = (Tu * (hu - h0) + Bv * (hv - h0)) / e;
+          gT -= N * dot(gT, N);
           vec3 Nb = normalize(N - gT * p_rl * 0.02);
           vec3 Lr = p_rlFollow < 0.5 ? uRlL : dirFromAngles(p_rlAz, p_rlEl);
           float df = dot(Nb, Lr) - dot(N, Lr);
@@ -1098,6 +1144,7 @@ export function applyParams(mat, type, params, layer) {
     const v = params[p.k] ?? p.v;
     if (p.t === 'points') { const arr = (v || []).slice(0, 16); arr.forEach((q, i) => mat.uniforms['p_' + p.k].value[i].set(q[0], q[1], q[2], q[3] ?? 1)); mat.uniforms['p_' + p.k + 'N'].value = arr.length; }
     else if (p.t === 'env') mat.uniforms['p_' + p.k].value = (v === 'custom' && layer?.envTex) ? layer.envTex : envTexture(v === 'custom' ? 'studio' : v);
+    else if (p.t === 'image') mat.uniforms['p_' + p.k].value = imageTexture(v);
     else if (p.t === 'color') mat.uniforms['p_' + p.k].value.copy(hexToVec3(v));
     else mat.uniforms['p_' + p.k].value = +v;
   }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { zip, unzip, deflate, inflate, strToU8, strFromU8 } from 'three/examples/jsm/libs/fflate.module.js';
 import { loadModelBuffer, makeDemoModel, makeTilePlane } from './model.js';
 import { envFromFile } from './env.js';
+import { userTexBytes, putUserTexBytes, userTextures } from './texlib.js';
 import { kvGet, kvSet, kvDelPrefix, addVersion, getVersion } from './storage.js';
 
 export const FORMAT_VERSION = 2;
@@ -36,6 +37,7 @@ export function collectMeta(app) {
     camera: { dist: app.viewport.orbit.dist, theta: app.viewport.orbit.theta, phi: app.viewport.orbit.phi, target: app.viewport.orbit.target.toArray() },
     extra: app.extraState?.() || {},
     hp: t.hpInfo && t.hpMap ? { ...t.hpInfo, path: 'bake/hp.bin' } : null,
+    textures: [...new Set(t.layers.map((L) => L.params?.img).filter((r) => typeof r === 'string' && r.startsWith('user:')))].map((r) => ({ id: r.slice(5), path: `textures/${r.slice(5)}.bin` })),
     layers: t.layers.map((L) => ({
       id: L.id, name: L.name, type: L.type, genType: L.genType, adjType: L.adjType, params: L.params, visible: L.visible, opacity: L.opacity, blend: L.blend,
       parent: L.parent ?? null, collapsed: !!L.collapsed, mgen: L.mgen || null, idMask: L.idMask || null,
@@ -60,6 +62,8 @@ export async function saveProjectZip(app, onProgress) {
     onProgress?.(++i / app.tex.layers.length * 0.5);
   }
   if (meta.hp) files['bake/hp.bin'] = [readRT(app, app.tex.hpMap).bytes, { level: 4 }];
+  const ulist = await userTextures();
+  for (const tx of meta.textures || []) { const rec = await userTexBytes(tx.id); if (rec) { files[tx.path] = [rec.bytes, { level: 0 }]; tx.type = rec.type; tx.name = ulist.find((u) => u.id === tx.id)?.name || tx.id; } }
   meta.dtypes = types;
   files['project.json'] = strToU8(JSON.stringify(meta));
   const data = await zipA(files, {});
@@ -78,6 +82,8 @@ export async function loadProjectBlob(app, blob) {
 // ---------- shared rebuild ----------
 export async function applyProject(app, meta, getLayerBytes, modelBuf, getRaw) {
   if (meta.version > FORMAT_VERSION) throw new Error('projeto feito numa versão mais nova do PaintRetro');
+  // user textures that came inside the project file go to this browser's library
+  if (getRaw) for (const tx of meta.textures || []) { try { if (!(await userTexBytes(tx.id))) { const bytes = await getRaw(tx.path); if (bytes) await putUserTexBytes(tx.id, { bytes, type: tx.type || 'image/png' }, tx.name); } } catch (err) { console.warn(err); } }
   let model;
   if (meta.model.demo) { model = meta.model.tile ? makeTilePlane() : makeDemoModel(); app.source = null; }
   else { model = await loadModelBuffer(modelBuf, meta.model.ext, meta.model.name, { zUp: meta.model.zUp }); app.source = { buf: modelBuf, ext: meta.model.ext, name: meta.model.name, zUp: meta.model.zUp }; }

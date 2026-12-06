@@ -77,11 +77,39 @@ export function buildUI(A) {
     ib('arrow-left-right', 'Trocar cores|X', () => A.swapColors(), { class: 'sm' }));
 
   // ================= LEFT PANEL =================
-  const leftTabs = [['brush', 'paintbrush', 'Pincel'], ['text', 'type', 'Texto'], ['gen', 'sparkles', 'Geradores'], ['parts', 'boxes', 'Peças'], ['out', 'gamepad-2', 'Saída']];
+  const leftTabs = [['brush', 'paintbrush', 'Pincel'], ['text', 'type', 'Texto'], ['gen', 'sparkles', 'Geradores'], ['lib', 'library', 'Texturas'], ['parts', 'boxes', 'Peças'], ['out', 'gamepad-2', 'Saída']];
   const tabBtns = {}; const tabBodies = {};
   const leftBody = h('div.scroll');
   const left = h('aside.leftpanel', {}, h('div.tabs', {}, leftTabs.map(([id, ic, label]) => (tabBtns[id] = h('button.tab', { onclick: () => U.setLeftTab(id) }, icon(ic), label)))), leftBody);
   U.setLeftTab = (id) => { A.S.leftTab = id; Object.entries(tabBtns).forEach(([k, b]) => b.classList.toggle('on', k === id)); leftBody.innerHTML = ''; const body = tabBodies[id](); leftBody.append(body); arrangeSections(body, 'left-' + id, id === 'brush' ? ['Biblioteca', 'Cor', 'Pincel'] : []); };
+
+  // ---- texture library tab ----
+  tabBodies.lib = () => {
+    const body = h('div');
+    const thumb = (ref, name, it) => {
+      const cv = h('canvas.texthumb', { width: 120, height: 120 });
+      const b = h('button.texitem', { onclick: (e) => A.texMenu(e.currentTarget, ref, it), tip: it?.kind === 'decal' ? 'Decalque com transparência' : 'Textura sem emenda (tileável)' }, cv, h('span', {}, name));
+      // generated lazily, one at a time, so the panel opens instantly
+      queue.push(async () => { const c = await refCanvasFn(ref); if (c) { const x = cv.getContext('2d'); if (it?.kind === 'decal' || ref.startsWith('lib:grate')) { x.fillStyle = '#2a2d33'; x.fillRect(0, 0, 120, 120); x.fillStyle = '#3a3e45'; for (let i = 0; i < 120; i += 15) for (let j = (i / 15) % 2 * 15; j < 120; j += 30) x.fillRect(i, j, 15, 15); } x.drawImage(c, 0, 0, 120, 120); } });
+      return b;
+    };
+    const queue = []; const run = () => { const f = queue.shift(); if (!f) return; f().finally(() => setTimeout(run, 0)); };
+    const refCanvasFn = (ref) => A.texRefCanvas(ref);
+    body.append(h('div.sec', {}, h('div.sec-h', {}, icon('folder-heart'), 'Minhas texturas'),
+      h('div.hint', { style: { marginBottom: '8px' } }, 'Importe fotos ou texturas suas (PNG/JPG, com ou sem transparência). Ficam guardadas neste navegador e vão junto no arquivo do projeto.'),
+      (U.userTexGrid = h('div.texgrid')),
+      h('div.chips', { style: { marginTop: '8px' } }, h('button.chip', { onclick: () => A.importUserTexture() }, icon('upload'), 'Importar textura'))));
+    A.texUserList().then((list) => { A._userTexNames = Object.fromEntries(list.map((t) => [t.id, t.name])); for (const t of list) U.userTexGrid.append(thumb('user:' + t.id, t.name, { kind: 'tile', name: t.name })); run(); });
+    for (const cat of A.texCats()) {
+      const items = A.texLibItems().filter((t) => t.cat === cat);
+      body.append(h('div.sec', {}, h('div.sec-h', {}, icon(cat === 'Tiros' ? 'crosshair' : cat === 'Decalques' ? 'sticker' : 'grid-2x2'), cat),
+        h('div.texgrid', {}, items.map((t) => thumb('lib:' + t.id, t.name, t)))));
+    }
+    body.append(h('div.hint', { style: { margin: '8px 12px 16px' } }, 'Texturas: "Aplicar no modelo" usa projeção triplanar (sem cortes de UV). Decalques e tiros: carimbe no modelo ou posicione na UV.'));
+    setTimeout(run, 30);
+    return body;
+  };
+  U.refreshTexLib = () => { if (A.S.leftTab === 'lib') U.setLeftTab('lib'); };
 
   // ---- brush tab ----
   let brushSliders = {}; let presetEls = {};
@@ -558,6 +586,11 @@ export function buildUI(A) {
         } else if (p.t === 'env') {
           const opts = Object.entries(ENV_PRESETS).map(([k, e]) => [e.name, k]); if (L.envTex) opts.push([L.envName || 'Personalizado', 'custom']);
           ps.append(h('div.row', {}, h('span.lbl', {}, p.label), select(opts, L.params[p.k], (v) => A.setParam(L, p.k, v, L.params[p.k]))));
+        } else if (p.t === 'image') {
+          const cv = h('canvas.texthumb', { width: 64, height: 64, style: { width: '48px', height: '48px', borderRadius: '6px' } });
+          A.texRefCanvas(L.params[p.k]).then((c) => c && cv.getContext('2d').drawImage(c, 0, 0, 64, 64));
+          ps.append(h('div.row', { style: { gap: '10px', alignItems: 'center', marginBottom: '8px' } }, cv, h('div.grow', {}, h('div', { style: { fontSize: '12px', color: 'var(--tx1)' } }, A.texInfo(L.params[p.k])?.name || '—')),
+            h('button.chip', { onclick: () => A.pickTexture((ref, name) => { A.setParam(L, p.k, ref, L.params[p.k]); if (/^Textura/.test(L.name)) { L.name = name; A.ui.refreshLayers(); } }) }, icon('replace'), 'Trocar')));
         } else if (p.t === 'select') {
           ps.append(h('div.row', {}, h('span.lbl', {}, p.label), select(p.options.map((o, i) => [o, i]), L.params[p.k], (v) => A.setParam(L, p.k, v, L.params[p.k]))));
         } else if (p.t === 'seed') {
