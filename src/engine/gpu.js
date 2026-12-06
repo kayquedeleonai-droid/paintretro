@@ -63,6 +63,20 @@ export class GPU {
     mesh.geometry = prevGeo;
   }
 
+  // Same as runUV but in tiles (scissor), flushing between them: heavy generators at 4K stay below the GPU's
+  // per-command time limit (otherwise the driver resets the context and the layer comes out black).
+  runUVTiled(mat, target, clearColor = null, tile = 1024) {
+    const w = target.width, hgt = target.height;
+    if (w <= tile && hgt <= tile) return this.runUV(mat, target, true, clearColor);
+    const gl = this.r.getContext();
+    target.scissorTest = true;
+    for (let y = 0; y < hgt; y += tile) for (let x = 0; x < w; x += tile) {
+      target.scissor.set(x, y, Math.min(tile, w - x), Math.min(tile, hgt - y));
+      this.runUV(mat, target, true, clearColor); gl.flush();
+    }
+    target.scissorTest = false; target.scissor.set(0, 0, w, hgt);
+  }
+
   _draw(scene, target, clear, clearColor) {
     const r = this.r;
     const prevTarget = r.getRenderTarget();

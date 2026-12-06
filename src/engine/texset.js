@@ -344,7 +344,7 @@ export class TextureSet {
       const sm = this.baker.shadowMap(this.model.geometry, dir, Math.round(pr.ltype || 0), pr.dist ?? 1.6, pr.cone ?? 30);
       const u = mat.uniforms; u.uSM.value = sm.tex; u.uLVP.value.copy(sm.vp); u.uSMOn.value = true; u.uSMTexel.value = sm.texel; u.uSMBias.value = sm.bias; u.uSMEps.value = sm.eps;
     }
-    this.gpu.runUV(mat, L.content, true, [0, 0, 0, 0]);
+    this.gpu.runUVTiled(mat, L.content, [0, 0, 0, 0], 1024);
     L.rev++; this.dirty = true;
     if (L.genType === 'light' && !this._rlBusy) { this._rlBusy = true; for (const o of this.layers) if (o !== L && o.type === 'gen' && o.params?.rl > 0.001 && !(o.params.rlFollow > 0.5)) this.regenerate(o); this._rlBusy = false; }
   }
