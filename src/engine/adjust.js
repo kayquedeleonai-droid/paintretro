@@ -55,7 +55,7 @@ export const ADJUSTMENTS = {
     { k: 'az', t: 'range', v: -40, min: -180, max: 180, step: 1, label: 'Luz: direção', unit: '°' },
     { k: 'el', t: 'range', v: 50, min: -10, max: 90, step: 1, label: 'Luz: altura', unit: '°' },
     { k: 'lightC', t: 'color', v: '#fff3dc', label: 'Luz' },
-    { k: 'sky', t: 'color', v: '#cfe0f2', label: 'Céu (reflexo)' },
+    { k: 'sky', t: 'color', v: '#dcdfe2', label: 'Céu (reflexo)' },
     { k: 'ground', t: 'color', v: '#2a2522', label: 'Chão (reflexo)' },
     { k: 'ambient', t: 'range', v: 0.45, min: 0, max: 1.5, step: 0.01, label: 'Ambiente' },
     { k: 'expo', t: 'range', v: 1.5, min: 0.3, max: 4, step: 0.01, label: 'Exposição' },
