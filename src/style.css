@@ -340,3 +340,8 @@ input, select { font: inherit; color: inherit; }
 .refhead span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .refhead svg { width: 13px; height: 13px; }
 .refhead input { width: 60px; accent-color: var(--acc); }
+
+.fg-thumbwrap { padding: 8px; border-top: 1px solid var(--line); display: grid; place-items: center; }
+.fg-thumb { width: 128px; height: 128px; border-radius: 7px; display: block; background: #121317; box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
+.fg-thumb.err { outline: 1px solid var(--bad); }
+.fg-node.sel .fg-thumb { box-shadow: 0 0 0 1px rgba(94,230,217,.5); }

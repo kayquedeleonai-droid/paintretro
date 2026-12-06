@@ -12,6 +12,7 @@ export class Forge {
     this.graph = app.S.forgeGraph || presetGraph('panel');
     this.sel = null; this.previewMode = 3; this.viewSel = false; this.outSize = 1024;
     this.pan = { x: 40, y: 40, z: 0.85 };
+    this.thumbs = true; this.thumbSize = 128; this.dirtyThumbs = new Set();
   }
 
   // ---------- rendering ----------
@@ -26,9 +27,10 @@ export class Forge {
   render(size, mode, targetId = this.outputId()) {
     if (!targetId) return null;
     const m = this.material(targetId); m.uniforms.uMode.value = mode; m.uniforms.uPx.value = 2 / size;
-    if (!this._rt || this._rt.width !== size) { this._rt?.dispose(); this._rt = this.gpu.rt(size, size); }
-    this.gpu.run(m, this._rt, true, [0, 0, 0, 0]);
-    return pixelsToCanvas(this.gpu.read(this._rt), size, size);
+    this._rts = this._rts || new Map();
+    let rt = this._rts.get(size); if (!rt) { rt = this.gpu.rt(size, size); this._rts.set(size, rt); }
+    this.gpu.run(m, rt, true, [0, 0, 0, 0]);
+    return pixelsToCanvas(this.gpu.read(rt), size, size);
   }
   // Stamp canvases: RGBA (color + mask) and RG (mask, height) for relief lighting in the painter.
   stampCanvases(size = this.outSize) {
@@ -64,6 +66,7 @@ export class Forge {
       h('button.btn.ghost', { onclick: (e) => menu(e.currentTarget, PRESETS.map(([n, k]) => ({ icon: 'shapes', label: n, run: () => this.load(presetGraph(k)) }))) }, icon('shapes'), 'Modelos'),
       h('button.btn.ghost', { onclick: (e) => this.libraryMenu(e.currentTarget) }, icon('library'), 'Biblioteca'),
       h('button.btn.ghost', { onclick: () => this.saveToLibrary() }, icon('save'), 'Salvar shape'),
+      h('button.btn.ghost', { onclick: (e) => { this.thumbs = !this.thumbs; e.currentTarget.classList.toggle('on', this.thumbs); this.redraw(); }, tip: 'Mostrar a forma dentro de cada nó' }, icon('image'), 'Miniaturas'),
       ib('x', 'Fechar Forja (Esc)', () => this.close()));
     this.el = h('div.forge', {}, top, pal, this.board, side);
     document.body.append(this.el);
@@ -92,8 +95,11 @@ export class Forge {
       const d = NODES[n.type];
       const out = d.out === 'output' ? null : h('div.fg-port.out', { 'data-node': n.id, title: 'Arraste para ligar' });
       const ins = (d.inputs || []).map(([label], i) => h('div.fg-in', {}, h('div.fg-port.in', { 'data-node': n.id, 'data-input': i }), h('span', {}, label)));
+      const thumb = h('canvas.fg-thumb', { width: this.thumbSize, height: this.thumbSize });
       const el = h('div.fg-node' + (this.sel === n.id ? '.sel' : '') + (d.out === 'output' ? '.outnode' : ''), { style: { left: n.x + 'px', top: n.y + 'px' } },
-        h('div.fg-head', {}, icon(d.icon), h('span', {}, d.name), out), ins.length ? h('div.fg-ins', {}, ins) : null);
+        h('div.fg-head', {}, icon(d.icon), h('span', {}, d.name), out), ins.length ? h('div.fg-ins', {}, ins) : null,
+        this.thumbs ? h('div.fg-thumbwrap', {}, thumb) : null);
+      el._thumb = thumb;
       el.addEventListener('pointerdown', (e) => { if (e.target.classList.contains('fg-port')) return; e.stopPropagation(); this.sel = n.id; this.inner.querySelectorAll('.fg-node').forEach((x) => x.classList.remove('sel')); el.classList.add('sel'); this.refreshParams(); this.refreshPreview();
         const sx = e.clientX, sy = e.clientY, ox = n.x, oy = n.y; el.setPointerCapture(e.pointerId);
         const mv = (ev) => { n.x = ox + (ev.clientX - sx) / this.pan.z; n.y = oy + (ev.clientY - sy) / this.pan.z; el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; this.drawWires(); };
@@ -104,7 +110,31 @@ export class Forge {
       this.inner.append(el); this.nodeEls.set(n.id, el);
     }
     this.applyPan(); requestAnimationFrame(() => this.drawWires());
-    this.refreshParams(); this.refreshPreview();
+    this.refreshParams(); this.refreshPreview(); this.refreshThumbs();
+  }
+
+  // Nodes affected by a change in `id` (itself + everything downstream).
+  downstream(id) {
+    const out = new Set([id]); const q = [id];
+    while (q.length) { const c = q.shift(); for (const l of this.graph.links) if (l.from === c && !out.has(l.to)) { out.add(l.to); q.push(l.to); } }
+    return out;
+  }
+  // Real-time thumbnails inside every node (rendered on the GPU, only for changed nodes).
+  refreshThumbs(ids = null) {
+    if (!this.thumbs || !this.nodeEls) return;
+    for (const id of ids || this.graph.nodes.map((n) => n.id)) this.dirtyThumbs.add(id);
+    if (this._tq) return;
+    this._tq = requestAnimationFrame(() => {
+      this._tq = null; const t0 = performance.now();
+      for (const id of [...this.dirtyThumbs]) {
+        const el = this.nodeEls.get(id); this.dirtyThumbs.delete(id); if (!el?._thumb) continue;
+        try {
+          const c = this.render(this.thumbSize, 3, id);
+          if (c) { const x = el._thumb.getContext('2d'); x.clearRect(0, 0, this.thumbSize, this.thumbSize); x.drawImage(c, 0, 0); el._thumb.classList.remove('err'); }
+        } catch (e) { el._thumb.classList.add('err'); }
+        if (performance.now() - t0 > 30 && this.dirtyThumbs.size) { this.refreshThumbs([]); break; }
+      }
+    });
   }
 
   portPos(el) {
@@ -147,7 +177,7 @@ export class Forge {
             this.graph.links.push({ from: fromId, to, input });
             try { compileGraph(this.graph, this.outputId()); } catch (err) { this.graph.links.pop(); toast('Essa ligação criaria um ciclo.', 'err'); }
           }
-          this.drawWires(); this.refreshPreview();
+          this.drawWires(); this.refreshPreview(); this.refreshThumbs();
         };
         B.addEventListener('pointermove', mv); B.addEventListener('pointerup', up);
         return;
@@ -176,12 +206,12 @@ export class Forge {
       if (p.t === 'color') {
         const sw = h('div.s', { style: { background: n.params[p.k] } }); const v = h('span.v', {}, n.params[p.k]);
         const b = h('div.colorbtn', {}, h('span.l', {}, p.label), v, sw);
-        b.addEventListener('click', () => popover(b, h('div', {}, miniPicker(n.params[p.k], (c) => { n.params[p.k] = c; sw.style.background = c; v.textContent = c; this.refreshPreview(); }))));
+        b.addEventListener('click', () => popover(b, h('div', {}, miniPicker(n.params[p.k], (c) => { n.params[p.k] = c; sw.style.background = c; v.textContent = c; this.refreshPreview(); this.refreshThumbs(this.downstream(n.id)); }))));
         this.params.append(b);
       } else if (p.t === 'select') {
-        this.params.append(h('div.row', {}, h('span.lbl', {}, p.label), select(p.options.map((o, i) => [o, i]), n.params[p.k], (v) => { n.params[p.k] = v; this.refreshPreview(); })));
+        this.params.append(h('div.row', {}, h('span.lbl', {}, p.label), select(p.options.map((o, i) => [o, i]), n.params[p.k], (v) => { n.params[p.k] = v; this.refreshPreview(); this.refreshThumbs(this.downstream(n.id)); })));
       } else {
-        this.params.append(slider({ label: p.label, min: p.min, max: p.max, step: p.step, value: n.params[p.k], onInput: (v) => { n.params[p.k] = v; this.refreshPreview(); } }));
+        this.params.append(slider({ label: p.label, min: p.min, max: p.max, step: p.step, value: n.params[p.k], onInput: (v) => { n.params[p.k] = v; this.refreshPreview(); this.refreshThumbs(this.downstream(n.id)); } }));
       }
     }
     if (d.out !== 'output') this.params.append(h('button.chip', { style: { marginTop: '8px' }, onclick: () => this.removeNode(n.id) }, icon('trash-2'), 'Apagar nó'));
