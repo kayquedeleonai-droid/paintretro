@@ -270,15 +270,38 @@ class App {
     this.pushStruct('Apagar camada', () => { this.tex.insertLayer(L, idx); }, () => { this.tex.removeLayer(L); }, () => { if (!this.tex.layers.includes(L)) { L.content.dispose(); L.mask?.dispose(); } });
     this.dirtyDoc();
   }
+  // Copy of a single layer (content, mask, smart mask, params). Not inserted.
+  cloneLayer(L, name = L.name) {
+    const T = this.tex;
+    const C = T.createLayer(L.type, L.genType, { name, params: L.params ? structuredClone(L.params) : undefined, opacity: L.opacity, blend: L.blend, adjType: L.adjType, parent: L.parent, noRegen: true });
+    C.visible = L.visible; C.collapsed = L.collapsed;
+    if (L.envTex) { C.envTex = L.envTex; C.envName = L.envName; C.envFile = L.envFile; }
+    if (L.type === 'paint') this.gpu.copy(L.content, C.content);
+    if (L.type === 'gen') T.regenerate(C);
+    if (L.mask) { T.addMask(C, 1); this.gpu.copy(L.mask, C.mask); }
+    if (L.mgen) { C.mgen = structuredClone(L.mgen); T.regenMaskGen(C); }
+    return C;
+  }
+  disposeLayer(L) { L.content?.dispose(); L.mask?.dispose(); L.mgRT?.dispose(); }
+
   duplicateLayer(L = this.tex.active) {
     if (!L) return;
-    if (L.type === 'group') return toast('Duplicar grupo ainda não é suportado.');
-    const C = this.tex.createLayer(L.type, L.genType, { name: L.name + ' cópia', params: L.params ? { ...L.params } : undefined, opacity: L.opacity, blend: L.blend, adjType: L.adjType, parent: L.parent });
-    if (L.type === 'group') return toast('Duplicar grupo ainda não é suportado.');
-    if (L.type === 'paint') this.gpu.copy(L.content, C.content);
-    if (L.mask) { this.tex.addMask(C, 1); this.gpu.copy(L.mask, C.mask); }
-    const idx = this.tex.layers.indexOf(L) + 1; this.tex.insertLayer(C, idx);
-    this.pushStruct('Duplicar camada', () => this.tex.removeLayer(C), () => this.tex.insertLayer(C, idx), () => { if (!this.tex.layers.includes(C)) { C.content.dispose(); C.mask?.dispose(); } });
+    const T = this.tex;
+    if (L.type === 'group') {
+      const members = [...T.descendants(L), L]; const ordered = T.layers.filter((l) => members.includes(l));
+      const idMap = new Map(); const pairs = ordered.map((src) => { const c = this.cloneLayer(src, src === L ? L.name + ' cópia' : src.name); idMap.set(src.id, c.id); return [src, c]; });
+      for (const [src, c] of pairs) c.parent = src === L ? L.parent : idMap.get(src.parent) ?? null;
+      const copies = pairs.map((p) => p[1]);
+      const snap = [...T.layers]; const act = T.activeId;
+      T.layers.splice(T.layers.indexOf(L) + 1, 0, ...copies); T.activeId = idMap.get(L.id); T.editMask = false; T.changed();
+      const after = [...T.layers];
+      this.pushStruct('Duplicar grupo', () => { T.layers = [...snap]; T.activeId = act; T.changed(); }, () => { T.layers = [...after]; T.activeId = idMap.get(L.id); T.changed(); }, () => { for (const c of copies) if (!T.layers.includes(c)) this.disposeLayer(c); });
+      this.dirtyDoc(); toast(`Grupo duplicado (${copies.length} camadas)`, 'ok');
+      return;
+    }
+    const C = this.cloneLayer(L, L.name + ' cópia');
+    const idx = T.layers.indexOf(L) + 1; T.insertLayer(C, idx);
+    this.pushStruct('Duplicar camada', () => T.removeLayer(C), () => T.insertLayer(C, idx), () => { if (!T.layers.includes(C)) this.disposeLayer(C); });
     this.dirtyDoc();
   }
   moveLayer(L, newIndex) {
