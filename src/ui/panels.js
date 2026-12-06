@@ -1,4 +1,4 @@
-import { h, icon, ib, slider, select, seg, toggle, popover, menu, modal, toast, pickFile, closePop } from './dom.js';
+import { h, icon, ib, slider, select, seg, toggle, popover, menu, modal, toast, pickFile, closePop, arrangeSections } from './dom.js';
 import { ColorPicker, miniPicker } from './color.js';
 import { curveEditor, CURVE_PRESETS } from './curve.js';
 import { BRUSH_PRESETS, brushPreview, registerCustomAlpha } from '../engine/brushes.js';
@@ -81,7 +81,7 @@ export function buildUI(A) {
   const tabBtns = {}; const tabBodies = {};
   const leftBody = h('div.scroll');
   const left = h('aside.leftpanel', {}, h('div.tabs', {}, leftTabs.map(([id, ic, label]) => (tabBtns[id] = h('button.tab', { onclick: () => U.setLeftTab(id) }, icon(ic), label)))), leftBody);
-  U.setLeftTab = (id) => { A.S.leftTab = id; Object.entries(tabBtns).forEach(([k, b]) => b.classList.toggle('on', k === id)); leftBody.innerHTML = ''; leftBody.append(tabBodies[id]()); };
+  U.setLeftTab = (id) => { A.S.leftTab = id; Object.entries(tabBtns).forEach(([k, b]) => b.classList.toggle('on', k === id)); leftBody.innerHTML = ''; const body = tabBodies[id](); leftBody.append(body); arrangeSections(body, 'left-' + id, id === 'brush' ? ['Biblioteca', 'Cor', 'Pincel'] : []); };
 
   // ---- brush tab ----
   let brushSliders = {}; let presetEls = {};
@@ -655,5 +655,6 @@ export function buildUI(A) {
     modal({ title: 'Atalhos', icon: 'keyboard', body: h('div.keys', {}, k.map(([a, b]) => [h('span', {}, a), h('kbd', {}, b)])) });
   }
 
+  { const rp = U.refreshProps; U.refreshProps = (...a) => { const r = rp(...a); arrangeSections(propsEl, 'props'); return r; }; }
   return U;
 }

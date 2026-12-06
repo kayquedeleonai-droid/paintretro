@@ -175,3 +175,65 @@ export function download(blob, name) {
 
 export const hex2rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
 export const rgb2hex = (r, g, b) => '#' + [r, g, b].map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, '0')).join('');
+
+// Collapsible + reorderable panel sections. Every `.sec` with a `.sec-h` header becomes a block (with the header-less
+// `.sec`s that follow it). Click the header (or −/+) to fold it, drag the grip to reorder. Saved per panel in localStorage.
+export function arrangeSections(root, key, defaultFirst = []) {
+  const LS = 'pr-sec-' + key;
+  let st; try { st = JSON.parse(localStorage.getItem(LS)) || {}; } catch { st = {}; }
+  st.order = st.order || defaultFirst.slice(); st.col = st.col || [];
+  const save = () => { try { localStorage.setItem(LS, JSON.stringify(st)); } catch { /* ignore */ } };
+  const kids = [...root.children]; const blocks = []; let cur = null;
+  for (const el of kids) {
+    const hd = el.classList.contains('sec') ? el.querySelector(':scope > .sec-h') : null;
+    if (hd) { cur = { id: hd.textContent.trim(), head: el, hd, tails: [] }; blocks.push(cur); }
+    else if (cur && el.classList.contains('sec')) cur.tails.push(el);
+  }
+  if (!blocks.length) return;
+  const anchor = blocks[0].head;
+  const marker = document.createComment('secs'); root.insertBefore(marker, anchor);
+  const rank = (b) => { const i = st.order.indexOf(b.id); return i < 0 ? 1000 + blocks.indexOf(b) : i; };
+  const place = () => {
+    const sorted = [...blocks].sort((a, b) => rank(a) - rank(b));
+    let ref = marker;
+    for (const b of sorted) for (const el of [b.head, ...b.tails]) { ref.after(el); ref = el; }
+  };
+  const setCol = (b, on) => {
+    b.head.classList.toggle('collapsed', on); b.tails.forEach((t) => { t.style.display = on ? 'none' : ''; });
+    b.btn.innerHTML = ''; b.btn.append(icon(on ? 'plus' : 'minus')); b.btn.setAttribute('tip', on ? 'Mostrar' : 'Minimizar');
+  };
+  for (const b of blocks) {
+    b.hd.classList.add('sec-hx');
+    const grip = h('span.sec-grip', { tip: 'Arraste para mudar a ordem' }, icon('grip-vertical'));
+    b.btn = h('button.sec-tg', { onclick: (e) => { e.stopPropagation(); toggle(b); } });
+    b.hd.prepend(grip); b.hd.append(b.btn);
+    const toggle = (bb) => { const on = !bb.head.classList.contains('collapsed'); setCol(bb, on); st.col = st.col.filter((x) => x !== bb.id); if (on) st.col.push(bb.id); save(); };
+    b.hd.addEventListener('click', (e) => { if (e.target.closest('button:not(.sec-tg), input, select, .seg')) return; toggle(b); });
+    // pointer-based drag (works with mouse, pen and touch)
+    grip.addEventListener('click', (e) => e.stopPropagation());
+    grip.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation(); grip.setPointerCapture(e.pointerId);
+      b.head.classList.add('dragging'); let tgt = null, after = false;
+      const clear = () => blocks.forEach((x) => x.head.classList.remove('drop-before', 'drop-after'));
+      const mv = (ev) => {
+        clear(); tgt = null;
+        for (const x of blocks) {
+          if (x === b) continue; const r = x.head.getBoundingClientRect();
+          const bottom = x.tails.length && x.tails[x.tails.length - 1].style.display !== 'none' ? x.tails[x.tails.length - 1].getBoundingClientRect().bottom : r.bottom;
+          if (ev.clientY >= r.top && ev.clientY < bottom) { tgt = x; after = ev.clientY > (r.top + bottom) / 2; x.head.classList.add(after ? 'drop-after' : 'drop-before'); break; }
+        }
+      };
+      const up = () => {
+        grip.removeEventListener('pointermove', mv); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        b.head.classList.remove('dragging'); clear();
+        if (!tgt) return;
+        const ids = [...blocks].sort((x, y) => rank(x) - rank(y)).map((x) => x.id).filter((x) => x !== b.id);
+        ids.splice(ids.indexOf(tgt.id) + (after ? 1 : 0), 0, b.id);
+        st.order = [...ids, ...st.order.filter((x) => !ids.includes(x))]; save(); place();
+      };
+      grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+    });
+    setCol(b, st.col.includes(b.id));
+  }
+  place();
+}
