@@ -320,6 +320,53 @@ class App {
     this.pushStruct('Adicionar máscara', () => { L.mask = null; this.tex.editMask = false; L.rev++; this.tex.changed(); }, () => { L.mask = m; L.rev++; this.tex.changed(); }, () => { if (L.mask !== m) m.dispose(); });
     this.tex.changed(); this.dirtyDoc();
   }
+  // ---------------- ID masks: click objects to put them in this layer's / folder's mask ----------------
+  idOf(hit, mode) {
+    const g = this.model.geometry; const vi = hit.faceRef.a;
+    return mode === 0 ? hit.part : mode === 2 ? g.attributes.islandId.getX(vi) : g.attributes.meshId.getX(vi);
+  }
+  setIdMask(L, ids, mode, label = 'Máscara por ID') {
+    const prev = L.idMask ? { ...L.idMask, ids: [...L.idMask.ids] } : null;
+    const next = { mode, ids: [...ids] };
+    const old = L.mask; L.mask = this.tex.buildIdMask(next.ids, mode); L.idMask = next; L.rev++; this.tex.changed();
+    const after = () => { this.tex.dirty = true; this.ui.thumbsDirty = true; this.ui.refreshProps(); };
+    if (old) {
+      const e = pixelEntry(label, L, 'mask', old, after);
+      const sw = e.swap; e.swap = () => { sw(); const t = L.idMask; L.idMask = e._id; e._id = t; }; e._id = prev;
+      this.history.push(e);
+    } else {
+      const m = L.mask;
+      this.pushStruct(label, () => { L.mask = null; L.idMask = prev; L.rev++; this.tex.changed(); after(); }, () => { L.mask = m; L.idMask = next; L.rev++; this.tex.changed(); after(); }, () => { if (L.mask !== m) m.dispose(); });
+    }
+    this.ui.thumbsDirty = true; this.dirtyDoc(); this.ui.refreshProps(); this.ui.refreshLayers();
+  }
+  toggleIdPick(L = this.tex.active) {
+    if (!L) return;
+    if (this.idPick === L.id) { this.idPick = null; toast('Escolha por ID encerrada'); }
+    else {
+      this.idPick = L.id; if (!L.idMask) L.idMask = { mode: 0, ids: [] };
+      toast('Clique nos objetos para colocar/tirar desta máscara · Esc ou o botão para terminar', 'info', 5000);
+    }
+    this.ui.refreshProps(); this.viewport.needsRender = true;
+  }
+  idPickClick(reg) {
+    const L = this.tex.layers.find((l) => l.id === this.idPick); if (!L) { this.idPick = null; return; }
+    const hit = this.viewport.pick(reg.x, reg.y); if (!hit) return;
+    const mode = L.idMask?.mode ?? 0; const id = this.idOf(hit, mode);
+    const ids = new Set(L.idMask?.ids || []);
+    const added = !ids.has(id); if (added) ids.add(id); else ids.delete(id);
+    this.setIdMask(L, [...ids], mode, added ? 'Adicionar ao ID' : 'Tirar do ID');
+    const nm = mode === 0 ? (this.model.parts[id]?.name || 'peça ' + id) : (mode === 2 ? 'ilha ' + id : 'material ' + id);
+    toast((added ? '+ ' : '− ') + nm + ' · ' + L.name, 'ok', 1500);
+  }
+  // one folder per material (Madeira, Metal, Plástico…) with an empty ID mask, ready to pick objects
+  newMaterialFolder(name) {
+    const G = this.addGroup(false); if (!G) return; G.name = name || 'Material';
+    this.tex.activeId = G.id; this.setIdMask(G, [], G.idMask?.mode ?? 0, 'Pasta de material');
+    this.idPick = G.id; this.ui.refreshLayers(); this.ui.refreshProps();
+    toast(`Pasta "${G.name}" criada. Clique nos objetos que são ${G.name.toLowerCase()}.`, 'ok', 5000);
+  }
+
   // X (with the mouse over the layers panel) or Delete: removes the selected mask if it is in mask-edit mode, otherwise the layer/group
   deleteSelected() {
     const L = this.tex.active; if (!L) return;
@@ -584,6 +631,8 @@ class App {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('pointerdown', (e) => {
       if (!this.model) return;
+      // clicks on overlay controls (tool options bar, view buttons) must not start a stroke or capture the pointer
+      if (e.target !== vp.renderer.domElement && e.target.closest?.('button, input, select, textarea, .toolopts, .vtools, .seg, .slider')) return;
       const reg = vp.regionAt(e.clientX, e.clientY); if (!reg) return;
       el.setPointerCapture(e.pointerId);
       const b = e.button;
@@ -654,7 +703,7 @@ class App {
       }
       if (this.drag) { this.dragEnd(); return; }
       if (this.lasso) { const L = this.lasso; this.lasso = null; this.ui.showLasso(null); this.applyLasso(L); return; }
-      if (this.partHold) { this.partHold = null; return; }
+      if (this.partHold) { this.partHold = null; this.particles.release(this.S.part); return; }
       if (this.stroking && this.stroke) this.endStroke();
     };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
@@ -695,6 +744,7 @@ class App {
   }
 
   toolDown(tool, reg, e) {
+    if (this.idPick != null && reg.kind === '3d') { this.idPickClick(reg); return; }
     const vp = this.viewport;
     if (tool === 'brush' || tool === 'eraser') {
       this.startStroke(reg, e, tool === 'eraser');
@@ -878,6 +928,7 @@ class App {
       if (mod && k === 'o') { e.preventDefault(); this.openModelDialog(); return; }
       if (mod && e.shiftKey && k === 'n') { e.preventDefault(); this.addLayer('paint'); return; }
       if (mod) return;
+      if (k === 'escape' && this.idPick != null) { this.toggleIdPick(); return; }
       if (k === 'escape') { if (this.placeMode) { this.placeMode = null; this.ui.refreshProps(); toast('Modo de focos encerrado'); } return; }
       const b = this.S.brush;
       switch (k) {

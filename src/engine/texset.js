@@ -394,6 +394,15 @@ export class TextureSet {
     this.gpu.runUV(this.partFillMat, this.strokeRT, true, [0, 0, 0, 0]);
   }
 
+  // Build a mask from a list of IDs (parts / materials / UV islands): white where the ID is listed, black elsewhere.
+  buildIdMask(ids, mode = 0) {
+    const dst = this.gpu.rt(this.size, this.size, this.lOpts);
+    this.gpu.fill(dst, [0, 0, 0, 1]);
+    const u = this.partFillMat.uniforms; u.uParts.value = this.partsTex; u.uRestrict.value = false; u.uMode.value = mode;
+    for (const id of ids) { u.uPart.value = id; this.gpu.runUV(this.partFillMat, dst, false); }
+    return dst;
+  }
+
   // ---------- composite ----------
   setMG(u, L) {
     const on = !!(L.mgen && L.mgRT);

@@ -8,6 +8,7 @@ export const PARTICLE_PRESETS = [
 ];
 
 const G = new THREE.Vector3(0, -1, 0);
+const MAX_FED = 6000; // safety cap for a held drip (steps)
 
 export class ParticleSim {
   constructor(app) { this.app = app; this.list = []; this.active = false; this.rc = new THREE.Raycaster(); this.rc.firstHitOnly = true; }
@@ -41,7 +42,7 @@ export class ParticleSim {
       for (let i = 0; i < n; i++) {
         const jx = (Math.random() - 0.5) * app.S.brush.size, jy = (Math.random() - 0.5) * app.S.brush.size;
         const hit = vp.surfaceHit(reg.x + jx, reg.y + jy); if (!hit) continue;
-        this.add(hit.point, hit.normal, s, hit.wpp);
+        this.add(hit.point, hit.normal, s, hit.wpp, true);
       }
     } else if (kind === 'rain' || kind === 'dust') {
       const bb = app.model.geometry.boundingBox; const center = vp.surfaceHit(reg.x, reg.y);
@@ -69,9 +70,14 @@ export class ParticleSim {
     this.active = this.list.length > 0;
   }
 
-  add(p, n, s, wpp = 0.004) {
-    this.list.push({ p: p.clone().addScaledVector(n, 0.0005), n: n.clone(), life: Math.round(s.life * (0.5 + Math.random())), age: 0, size: s.size * wpp * (0.6 + Math.random() * 0.6), wig: Math.random() * 100, stick: !!s.stick, falling: false, vel: new THREE.Vector3() });
+  // fed = drip spawned while the button is held: keeps flowing until it runs off the model / reaches a flat spot
+  add(p, n, s, wpp = 0.004, fed = false) {
+    this.list.push({ fed: fed && !!this.app.partHold, p: p.clone().addScaledVector(n, 0.0005), n: n.clone(), life: Math.round(s.life * (0.5 + Math.random())), age: 0, size: s.size * wpp * (0.6 + Math.random() * 0.6), wig: Math.random() * 100, stick: !!s.stick, falling: false, vel: new THREE.Vector3() });
   }
+
+  // button released: held drips stop feeding and taper off over a short tail
+  release(opts) { for (const q of this.list) if (q.fed) this.releaseOne(q, opts); }
+  releaseOne(q, opts) { q.fed = false; q.tap = Math.max(12, Math.round(opts.life * 0.25)); q.life = q.age + q.tap; }
 
   // Advance all particles, returning world dabs.
   step(opts, maxSteps = 3) {
@@ -80,13 +86,14 @@ export class ParticleSim {
     for (let k = 0; k < maxSteps; k++) {
       for (const q of this.list) {
         if (q.age >= q.life) continue;
+        if (q.fed) { if (this.app.partHold && q.age < MAX_FED) q.life = Math.max(q.life, q.age + 8); else this.releaseOne(q, opts); }
         q.age++;
-        const t = 1 - q.age / q.life;
+        const t = q.fed ? 1 : q.tap ? Math.min(1, (q.life - q.age) / q.tap) : 1 - q.age / q.life;
         const rw = q.size * 0.5 * (q.stick ? 1 : (0.35 + 0.65 * Math.pow(t, 0.6)));
         if (!q.stick) {
           let dir = G.clone().addScaledVector(q.n, -G.dot(q.n));
           const L = dir.length();
-          if (L < 0.15) { q.life = Math.min(q.life, q.age + 1); q.stick = true; }
+          if (L < 0.15) { q.fed = false; q.life = Math.min(q.life, q.age + 1); q.stick = true; }
           else {
             dir.divideScalar(L);
             const side = new THREE.Vector3().crossVectors(dir, q.n);
@@ -98,12 +105,12 @@ export class ParticleSim {
               if (nn.y < -0.6) {
                 const h = this.castDown(tgt.point.clone().add(new THREE.Vector3(0, -0.003, 0)));
                 if (h) { q.p.copy(h.point); q.n.copy(this.normalAt(h.faceIndex, h.point)); q.size *= 0.85; continue; }
-                q.life = q.age; continue;
+                q.fed = false; q.life = q.age; continue;
               }
               q.p.copy(tgt.point).addScaledVector(nn, 0.0005); q.n.copy(nn); q.dir = dir;
             } else {
               const h = this.castDown(np);
-              if (h) { q.p.copy(h.point); q.n.copy(this.normalAt(h.faceIndex, h.point)); } else q.life = q.age;
+              if (h) { q.p.copy(h.point); q.n.copy(this.normalAt(h.faceIndex, h.point)); } else { q.fed = false; q.life = q.age; }
             }
           }
         }

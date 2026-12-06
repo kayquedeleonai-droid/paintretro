@@ -354,6 +354,10 @@ export function buildUI(A) {
       ib('sparkles', 'Adicionar gerador', addGenMenu, { class: 'sm' }),
       ib('paint-bucket', 'Camada de cor sólida', () => A.addLayer('gen', 'fill', { params: { color: A.S.color } }), { class: 'sm' }),
       ib('folder-plus', 'Novo grupo (pasta)', () => A.addGroup(false), { class: 'sm' }),
+      ib('shapes', 'Pasta de material por ID (madeira, metal, plástico…): clique nos objetos que entram nela', (e) => menu(e.currentTarget, [
+        ...['Madeira', 'Metal', 'Plástico', 'Borracha', 'Tecido', 'Pintura'].map((n) => ({ icon: 'folder-plus', label: n, run: () => A.newMaterialFolder(n) })),
+        '-', { icon: 'pencil', label: 'Outro nome…', run: () => { const n = prompt('Nome do material:', 'Material'); if (n) A.newMaterialFolder(n.trim()); } },
+      ]), { class: 'sm' }),
       ib('sliders-horizontal', 'Camada de ajuste', (e) => menu(e.currentTarget, ADJ_ORDER.map((k) => ({ icon: ADJUSTMENTS[k].icon, label: ADJUSTMENTS[k].name, run: () => A.addLayer('adjust', null, { adjType: k }) }))), { class: 'sm' }),
       ib('package', 'Smart materials', (e) => A.smartMenu?.(e.currentTarget), { class: 'sm' }),
       ib('image-plus', 'Importar imagem como camada', () => A.importImageLayer(), { class: 'sm' })),
@@ -496,16 +500,27 @@ export function buildUI(A) {
       L.type === 'adjust' ? null : h('div.row', {}, h('span.lbl', {}, 'Mesclagem'), select(BLEND_MODES, L.blend, (v) => A.setLayerProp(L, 'blend', v, L.blend))),
       slider({ label: 'Opacidade', icon: 'contrast', min: 0, max: 1, step: 0.01, value: L.opacity, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { L.opacity = v; A.tex.dirty = true; }, onCommit: (v, s) => { A.setLayerProp(L, 'opacity', v, s); U.refreshLayers(); } }));
     propsEl.append(sec);
-    if (L.mask || L.type !== 'paint') {
+    const idSection = (L) => {
+      const on = A.idPick === L.id; const im = L.idMask;
+      return h('div', { style: { marginTop: '10px' } },
+        h('div.hint', { style: { marginBottom: '6px' } }, im?.ids?.length ? `Máscara por ID: ${im.ids.length} ${im.mode === 0 ? 'peça(s)' : im.mode === 2 ? 'ilha(s) UV' : 'material(is)'}.` : 'Máscara por ID: clique nos objetos do modelo para incluí-los (madeira, metal, plástico…).'),
+        h('div.field', {}, seg([['Peça', 0, 'box'], ['Material', 4, 'layers-2'], ['Ilha UV', 2, 'square-dashed-mouse-pointer']], im?.mode ?? 0, (v) => { A.setIdMask(L, [], v, 'Modo do ID'); })),
+        h('div.chips', {},
+          h('button.chip' + (on ? '.on' : ''), { onclick: () => A.toggleIdPick(L) }, icon(on ? 'check' : 'mouse-pointer-click'), on ? 'Concluir escolha' : 'Escolher objetos'),
+          im?.ids?.length ? h('button.chip', { onclick: () => A.setIdMask(L, [], im.mode, 'Limpar ID') }, icon('eraser'), 'Limpar') : null));
+    };
+    if (L.mask || L.type !== 'paint' || L.type === 'group') {
       propsEl.append(h('div.sec', {}, h('div.sec-h', {}, icon('square-split-horizontal'), 'Máscara'),
         L.mask ? h('div', {},
           L.type !== 'paint' ? h('div.hint', { style: { marginBottom: '8px' } }, 'Pincel revela o efeito, borracha esconde (a pintura vai para a máscara).') : h('div.field', {}, seg([['Pintar no conteúdo', 0, 'paintbrush'], ['Pintar na máscara', 1, 'square-split-horizontal']], A.tex.editMask ? 1 : 0, (v) => { A.tex.editMask = !!v; U.refreshLayers(); })),
           h('div.chips', {},
             h('button.chip', { onclick: () => { A.tex.editMask = true; A.fillLayer(false, false); } }, icon('square'), 'Tudo branco'),
             h('button.chip', { onclick: () => { A.tex.editMask = true; A.fillLayer(false, true); } }, icon('square-dashed'), 'Tudo preto'),
-            h('button.chip', { onclick: () => A.removeMask(L) }, icon('x'), 'Remover')))
+            h('button.chip', { onclick: () => A.removeMask(L) }, icon('x'), 'Remover')),
+          idSection(L))
           : h('div', {}, h('div.hint', { style: { marginBottom: '8px' } }, 'Sem máscara: o efeito cobre o modelo todo. Pintar nele cria uma máscara preta automaticamente.'),
-            h('div.chips', {}, h('button.chip', { onclick: () => A.addMask(0, L) }, icon('square-dashed'), 'Máscara preta'), h('button.chip', { onclick: () => A.addMask(1, L) }, icon('square'), 'Máscara branca')))));
+            h('div.chips', {}, h('button.chip', { onclick: () => A.addMask(0, L) }, icon('square-dashed'), 'Máscara preta'), h('button.chip', { onclick: () => A.addMask(1, L) }, icon('square'), 'Máscara branca'),
+              h('button.chip', { onclick: () => { A.setIdMask(L, [], 0); A.toggleIdPick(L); } }, icon('mouse-pointer-click'), 'Máscara por ID')))));
     }
     if (g && L.type !== 'group') {
       if (g.desc) sec.append(h('div.hint', { style: { margin: '6px 0 2px' } }, g.desc));
@@ -581,7 +596,7 @@ export function buildUI(A) {
     for (const [id, b] of Object.entries(toolBtns)) b.classList.toggle('on', A.S.tool === id);
     symB.classList.toggle('on', A.S.sym); restrictB.classList.toggle('on', A.S.restrict);
     U.refreshToolOpts?.();
-    const hints = { lasso: 'Laço · arraste para selecionar · Ctrl+D desmarca · Ctrl+Shift+I inverte', particles: 'Partículas · use o pincel atual (cor/forma). Segure para soltar mais.', stamp: 'Carimbo · clique e arraste: distância = tamanho, direção = rotação', clone: 'Clonar · Alt+clique define origem', blur: 'Desfocar · suaviza a pintura da camada', gradient: 'Gradiente · arraste da cor 1 até a cor 2', brush: 'Pincel · Alt+arrastar gira · Ctrl+arrastar tamanho · Shift+clique linha reta', eraser: 'Borracha · ponta da caneta Wacom também apaga', fill: 'Balde · clique numa peça (Shift = peças selecionadas)', picker: 'Conta-gotas · clique para pegar a cor', select: 'Selecionar · Shift adiciona · duplo clique isola · H esconde' };
+    const hints = { lasso: 'Laço · arraste para selecionar · Ctrl+D desmarca · Ctrl+Shift+I inverte', particles: 'Partículas · Escorrido: clique = escorre um pouco · segure = escorre até o fim da peça', stamp: 'Carimbo · clique e arraste: distância = tamanho, direção = rotação', clone: 'Clonar · Alt+clique define origem', blur: 'Desfocar · suaviza a pintura da camada', gradient: 'Gradiente · arraste da cor 1 até a cor 2', brush: 'Pincel · Alt+arrastar gira · Ctrl+arrastar tamanho · Shift+clique linha reta', eraser: 'Borracha · ponta da caneta Wacom também apaga', fill: 'Balde · clique numa peça (Shift = peças selecionadas)', picker: 'Conta-gotas · clique para pegar a cor', select: 'Selecionar · Shift adiciona · duplo clique isola · H esconde' };
     status.tool.textContent = hints[A.S.tool] || '';
   };
   U.refreshSwatches = () => { c1.style.background = A.S.color; c2.style.background = A.S.color2; };

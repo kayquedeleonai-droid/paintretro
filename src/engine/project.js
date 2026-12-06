@@ -38,7 +38,7 @@ export function collectMeta(app) {
     hp: t.hpInfo && t.hpMap ? { ...t.hpInfo, path: 'bake/hp.bin' } : null,
     layers: t.layers.map((L) => ({
       id: L.id, name: L.name, type: L.type, genType: L.genType, adjType: L.adjType, params: L.params, visible: L.visible, opacity: L.opacity, blend: L.blend,
-      parent: L.parent ?? null, collapsed: !!L.collapsed, mgen: L.mgen || null,
+      parent: L.parent ?? null, collapsed: !!L.collapsed, mgen: L.mgen || null, idMask: L.idMask || null,
       content: L.type === 'paint' ? `layers/${L.id}.bin` : null, mask: L.mask ? `layers/${L.id}_mask.bin` : null,
       env: L.envFile ? { name: L.envFile.name, path: `layers/${L.id}_env.bin` } : null,
     })),
@@ -92,7 +92,7 @@ export async function applyProject(app, meta, getLayerBytes, modelBuf, getRaw) {
   const idMap = new Map();
   for (const e of meta.layers) {
     const L = t.createLayer(e.type, e.genType, { name: e.name, params: e.params, opacity: e.opacity, blend: e.blend, adjType: e.adjType, noRegen: true });
-    L.visible = e.visible; L.collapsed = !!e.collapsed; L._oldParent = e.parent; L.mgen = e.mgen || null;
+    L.visible = e.visible; L.collapsed = !!e.collapsed; L._oldParent = e.parent; L.mgen = e.mgen || null; L.idMask = e.idMask || null;
     idMap.set(e.id, L);
     if (e.content) { const b = await getLayerBytes(e.content); if (b) uploadBytes(app, b.bytes, b.dtype, size, L.content); }
     if (e.mask) { t.addMask(L, 1); const b = await getLayerBytes(e.mask); if (b) uploadBytes(app, b.bytes, b.dtype, size, L.mask); }
