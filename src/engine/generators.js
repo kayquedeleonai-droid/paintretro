@@ -59,7 +59,7 @@ export const GENERATORS = {
       { k: 'bLen', t: 'range', v: 5, min: 1, max: 10, step: 0.1, label: 'Comprimento das pinceladas' },
       { k: 'bAng', t: 'range', v: 35, min: -90, max: 90, step: 1, label: 'Ângulo das pinceladas', unit: '°' },
       { k: 'grain', t: 'range', v: 0.15, min: 0, max: 1, step: 0.01, label: 'Ruído fino' },
-      { k: 'floorV', t: 'range', v: 0.25, min: 0, max: 1, step: 0.01, label: 'Sombra mínima (nunca preto)' },
+      { k: 'floorV', t: 'range', v: 0.3, min: 0, max: 1, step: 0.01, label: 'Sombra mínima (nunca preto)' },
     ],
     body: `
       vec3 Ldir = dirFromAngles(p_az, p_el);
@@ -110,7 +110,7 @@ export const GENERATORS = {
       col = mix(col, p_light, hi);
       float wz = p_bL * hi + p_bM * lit * (1.0 - hi) + p_bS * (1.0 - lit);
       col = clamp(col * (1.0 + bv * wz * p_bAmt * 0.32) + gn * p_grain * 0.05, 0.0, 1.0);
-      float ao = mix(1.0, smoothstep(0.25, 0.85, AO), p_ao);
+      float ao = mix(1.0, smoothstep(0.05, 0.8, AO), p_ao);
       col = mix(p_shadow, col, ao);
       vec3 Lb = normalize(vec3(-Ldir.x, 0.35, -Ldir.z) + 1e-4);
       float rimM = smoothstep(1.0 - p_rimW, 1.0 - p_rimW + sw*0.5 + 0.01, dot(N, Lb)) * (p_ltype > 0.5 ? k : 1.0);
