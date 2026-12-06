@@ -179,8 +179,8 @@ input, select { font: inherit; color: inherit; }
 .pitem.hid .nm { opacity: .4; text-decoration: line-through; }
 
 /* layers */
-.lhead { display: flex; align-items: center; gap: 4px; padding: 10px 10px 8px; border-bottom: 1px solid var(--line); }
-.lhead h3 { margin: 0; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--tx1); font-weight: 650; display: flex; align-items: center; gap: 7px; flex: 1; }
+.lhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 2px; padding: 10px 10px 6px; border-bottom: 1px solid var(--line); min-width: 0; }
+.lhead h3 { flex-basis: 100%; margin: 0 0 6px; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--tx1); font-weight: 650; display: flex; align-items: center; gap: 7px; flex: 0 0 100%; }
 .lhead h3 svg { width: 14px; height: 14px; color: var(--tx2); }
 .layers { flex: 1 1 50%; min-height: 120px; overflow-y: auto; padding: 6px; }
 .layer { display: flex; align-items: center; gap: 7px; padding: 5px 6px 5px 4px; border-radius: 9px; border: 1px solid transparent; margin-bottom: 3px; cursor: pointer; background: var(--bg1); }
@@ -380,3 +380,6 @@ input, select { font: inherit; color: inherit; }
 .sec.dragging { opacity: .45; }
 .sec.drop-before { box-shadow: inset 0 2px 0 var(--acc); }
 .sec.drop-after { box-shadow: inset 0 -2px 0 var(--acc); }
+
+.rightpanel { min-width: 0; overflow: hidden; }
+.lhead .ib { flex: 0 0 auto; }

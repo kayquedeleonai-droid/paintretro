@@ -353,6 +353,12 @@ export function buildUI(A) {
     h('div.lhead', {}, h('h3', {}, icon('layers'), 'Camadas'),
       ib('plus', 'Nova camada de pintura|Ctrl+Shift+N', () => A.addLayer('paint'), { class: 'sm' }),
       ib('sparkles', 'Adicionar gerador', addGenMenu, { class: 'sm' }),
+      ib('sun', 'Luz estilizada: camada pronta ou pintável', (e) => menu(e.currentTarget, [
+        { icon: 'sun', label: 'Luz estilizada (camada pronta)', run: () => A.addLayer('gen', 'light') },
+        '-',
+        { icon: 'sun-medium', label: 'Pintar luz (máscara preta)', run: () => A.quickLight('light') },
+        { icon: 'moon', label: 'Pintar sombra (máscara preta)', run: () => A.quickLight('shadow') },
+      ]), { class: 'sm' }),
       ib('paint-bucket', 'Camada de cor sólida', () => A.addLayer('gen', 'fill', { params: { color: A.S.color } }), { class: 'sm' }),
       ib('folder-plus', 'Novo grupo (pasta)', () => A.addGroup(false), { class: 'sm' }),
       ib('shapes', 'Pasta de material por ID (madeira, metal, plástico…): clique nos objetos que entram nela', (e) => menu(e.currentTarget, [
