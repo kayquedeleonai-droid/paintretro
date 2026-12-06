@@ -332,7 +332,9 @@ export class TextureSet {
     L.rev++; this.changed();
   }
 
-  regenerate(L) {
+  // opts.preview: render at a quarter of the resolution and stretch it (used while dragging a slider or the light gizmo),
+  // the full-resolution pass runs when the change is committed.
+  regenerate(L, opts = {}) {
     if (L.type !== 'gen') { this.dirty = true; return; }
     const mat = generatorMaterial(L.genType);
     applyParams(mat, L.genType, L.params, L);
@@ -348,9 +350,20 @@ export class TextureSet {
       const sm = this.baker.shadowMap(this.model.geometry, dir, Math.round(pr.ltype || 0), pr.dist ?? 1.6, pr.cone ?? 30);
       const u = mat.uniforms; u.uSM.value = sm.tex; u.uLVP.value.copy(sm.vp); u.uSMOn.value = true; u.uSMTexel.value = sm.texel; u.uSMBias.value = sm.bias; u.uSMEps.value = sm.eps;
     }
-    this.gpu.runUVTiled(mat, L.content, [0, 0, 0, 0], 1024);
+    mat.uniforms.uPrev && (mat.uniforms.uPrev.value = !!opts.preview);
+    if (opts.preview && this.size > 1024) {
+      const ps = Math.max(512, this.size >> 2);
+      if (!this._prevRT || this._prevRT.width !== ps) { this._prevRT?.dispose(); this._prevRT = this.gpu.rt(ps, ps, this.lOpts); }
+      this.gpu.runUV(mat, this._prevRT, true, [0, 0, 0, 0]);
+      this.gpu.copy(this._prevRT, L.content); L._preview = true;
+    } else { this.gpu.runUVTiled(mat, L.content, [0, 0, 0, 0], 1024); L._preview = false; }
     L.rev++; this.dirty = true;
-    if (L.genType === 'light' && !this._rlBusy) { this._rlBusy = true; for (const o of this.layers) if (o !== L && o.type === 'gen' && o.params?.rl > 0.001 && !(o.params.rlFollow > 0.5)) this.regenerate(o); this._rlBusy = false; }
+    // relief layers follow the light direction: refresh them only when the direction really changed, and not during a drag
+    if (L.genType === 'light' && !opts.preview && !this._rlBusy) {
+      const sig = `${pr.az}|${pr.el}`;
+      if (L._rlSig !== undefined && L._rlSig !== sig) { this._rlBusy = true; for (const o of this.layers) if (o !== L && o.type === 'gen' && o.params?.rl > 0.001 && !(o.params.rlFollow > 0.5)) this.regenerate(o); this._rlBusy = false; }
+      L._rlSig = sig;
+    }
   }
 
   changed() { this.dirty = true; this.onChange?.(); }

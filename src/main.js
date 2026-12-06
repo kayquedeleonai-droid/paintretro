@@ -718,7 +718,10 @@ class App {
   setParam(L, key, value, commitBefore) {
     // material generator in "highlight only" mode composites in Screen over the base colour below
     if (L.genType === 'pbrmat' && key === 'only' && commitBefore !== undefined) { L.blend = +value > 0.5 ? 2 : 0; this.ui.refreshLayers(); }
-    L.params[key] = value; this.tex.regenerate(L);
+    L.params[key] = value;
+    // live slider drag: coalesce to one quick preview per frame; release = full quality
+    if (commitBefore === undefined) { (this._pendingRegen ||= new Set()).add(L); this.dirtyDoc(); return; }
+    this._pendingRegen?.delete(L); this.tex.regenerate(L);
     if (commitBefore !== undefined && commitBefore !== value) {
       this.pushStruct('Parâmetro', () => { L.params[key] = commitBefore; this.tex.regenerate(L); this.ui.refreshProps(); }, () => { L.params[key] = value; this.tex.regenerate(L); this.ui.refreshProps(); });
     }
@@ -927,7 +930,7 @@ class App {
         const G = this.gdrag; const pr = G.L.params;
         if (e.shiftKey && (pr.ltype || 0) > 0) pr.dist = Math.max(0.2, Math.min(5, G.d0 * Math.exp((G.sy - e.clientY) * 0.01)));
         else if (reg?.kind === '3d') { const d = vp.dirOnSphere(reg.x, reg.y, G.rad); pr.az = Math.round(Math.atan2(d.x, d.z) * 180 / Math.PI); pr.el = Math.round(Math.asin(Math.max(-1, Math.min(1, d.y))) * 180 / Math.PI); }
-        const now = performance.now(); if (now - G.t > 140) { G.t = now; this.tex.regenerate(G.L); this.tex.changed(); }
+        (this._pendingRegen ||= new Set()).add(G.L);
         return;
       }
       if (this.drag) { this.dragMove(e); return; }
@@ -1385,6 +1388,7 @@ class App {
   loop() {
     requestAnimationFrame(this.loop);
     const t = this.tex;
+    if (this._pendingRegen?.size && this.tex?.ready) { for (const L of this._pendingRegen) if (this.tex.layers.includes(L)) this.tex.regenerate(L, { preview: true }); this._pendingRegen.clear(); this.tex.dirty = true; this.ui.thumbsDirty = true; }
     if (this.uvPlace) this.uvPlace.sync();
     if (this.model && this.tex?.ready) this.viewport.updateLightGizmo(this.gizmoLight(), !!this.gdrag || this._gHot);
     if (this.model && t.ready && this.partStroke) {

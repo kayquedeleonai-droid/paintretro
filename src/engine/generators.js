@@ -1086,8 +1086,8 @@ export function generatorMaterial(type, asMask = false) {
         if(q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
         q.xy += wob * uSMTexel;
         float rr = max(radius, 0.5); float vis = 0.0; float cnt = 0.0;
-        for(int j=-3;j<=3;j++) for(int i=-3;i<=3;i++){
-          vec2 o = vec2(float(i), float(j)) / 3.0 * rr * uSMTexel;
+        for(int j=-2;j<=2;j++) for(int i=-2;i<=2;i++){
+          vec2 o = (vec2(float(i), float(j)) + 0.5 * vec2(fract(float(j)*0.5), fract(float(i)*0.5))) / 2.0 * rr * uSMTexel;
           float d = texture2D(uSM, q.xy + o).r;
           vis += (q.z - uSMEps * (1.0 + 2.0 * slope + length(wob) * 0.5) <= d) ? 1.0 : 0.0; cnt += 1.0;
         }
