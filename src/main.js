@@ -8,14 +8,15 @@ import { TextureSet } from './engine/texset.js';
 import { Painter } from './engine/painter.js';
 import { History, pixelEntry } from './engine/history.js';
 import { Viewport } from './engine/viewport.js';
-import { loadModelBuffer, makeDemoModel } from './engine/model.js';
+import { loadModelBuffer, makeDemoModel, MODEL_EXTS } from './engine/model.js';
 import { BRUSH_PRESETS, registerStamp } from './engine/brushes.js';
 import { GENERATORS } from './engine/generators.js';
-import { h, icon, initTooltips, toast, modal, seg, pickFile, download, hex2rgb, menu } from './ui/dom.js';
+import { h, icon, initTooltips, toast, modal, seg, toggle, pickFile, download, hex2rgb, menu } from './ui/dom.js';
 import { buildUI } from './ui/panels.js';
 import { buildLUT, applyLUT } from './ui/curve.js';
 import { envFromFile } from './engine/env.js';
 import { GradientTool } from './engine/tools.js';
+import { ParticleSim } from './engine/particles.js';
 import { SMART_MATERIALS, userMaterials, saveUserMaterial, deleteUserMaterial } from './engine/smartmat.js';
 import { WORLD_UNIT } from './engine/painter.js';
 import { saveProjectZip, loadProjectBlob, autosave, findAutosave, recoverAutosave, newUid, saveVersion, loadVersion } from './engine/project.js';
@@ -35,7 +36,8 @@ class App {
   constructor() {
     this.S = {
       tool: 'brush', color: '#c8a27a', color2: '#2b2a24', brush: { ...DEFAULT_BRUSH },
-      sym: false, restrict: false, leftTab: 'brush', fillMode: 0, blurR: 4, gradRadial: false, name: 'Sem título', size: 2048, uid: null,
+      sym: false, restrict: false, leftTab: 'brush', fillMode: 0, blurR: 4, gradRadial: false,
+      part: { kind: 'drip', amount: 3, life: 140, size: 18, speed: 1, wiggle: 0.35, flow: 0.8, spread: 0.35, drip: 0.25 }, name: 'Sem título', size: 2048, uid: null,
     };
     this.model = null; this.unsaved = false;
     initTooltips();
@@ -46,6 +48,7 @@ class App {
     this.tex = new TextureSet(this.gpu, this.baker);
     this.painter = new Painter(this.gpu);
     this.gradient = new GradientTool(this.gpu);
+    this.particles = new ParticleSim(this);
     this.history = new History(() => this.ui.refreshHistory());
     this.tex.onChange = () => { this.ui.refreshLayers(); };
     this.tex.onDisplayChanged = (t) => this.viewport.setMaps(t, this.tex.aoMap?.texture, this.tex.edgeMap?.texture);
@@ -66,31 +69,32 @@ class App {
 
   // ---------------- project / model ----------------
   async openModelDialog() {
-    const f = await pickFile('.obj,.fbx,.glb,.gltf'); if (f) this.askNewProject(f);
+    const f = await pickFile(MODEL_EXTS.map((e) => '.' + e).join(',')); if (f) this.askNewProject(f);
   }
 
   askNewProject(file) {
-    let size = this.S.size;
+    let size = this.S.size; const ext = file.name.split('.').pop().toLowerCase(); let zUp = ext === 'md2' || ext === 'md3';
     const sizes = [[512, 512], [1024, 1024], [2048, 2048], [4096, 4096]].map(([v]) => [v >= 1024 ? `${v / 1024}K` : `${v}`, v]);
     modal({
       title: 'Novo projeto', icon: 'box',
       body: h('div', {},
         h('div.field', {}, h('label', {}, 'Modelo'), h('div', { style: { color: 'var(--tx0)', fontWeight: 600 } }, file.name)),
         h('div.field', {}, h('label', {}, 'Resolução da textura'), seg(sizes, size, (v) => { size = v; })),
+        h('div.field', {}, toggle('Modelo com Z para cima (Quake / AssaultCube / Blender sem conversão)', zUp, (v) => { zUp = v; }, 'rotate-3d')),
         h('div.hint', {}, 'Você pode exportar em tamanho menor depois (ex.: pintar em 2K e exportar 512 pixelado). 4K usa bastante memória de vídeo.')),
-      actions: [{ label: 'Cancelar' }, { label: 'Criar projeto', icon: 'check', primary: true, run: () => this.loadModel(file, size) }],
+      actions: [{ label: 'Cancelar' }, { label: 'Criar projeto', icon: 'check', primary: true, run: () => this.loadModel(file, size, zUp) }],
     });
   }
 
-  async loadModel(file, size) {
+  async loadModel(file, size, zUp = false) {
     try {
       this.progress('Lendo modelo…', 0.02);
       const buf = await file.arrayBuffer();
       const ext = file.name.split('.').pop().toLowerCase();
-      const model = await loadModelBuffer(buf, ext, file.name);
+      const model = await loadModelBuffer(buf, ext, file.name, { zUp });
       this.S.name = file.name.replace(/\.[^.]+$/, '');
       this.S.uid = newUid(); this.fileHandle = null;
-      this.source = { buf, ext, name: file.name };
+      this.source = { buf, ext, name: file.name, zUp };
       await this.setupProject(model, size, true);
     } catch (e) { console.error(e); this.progress(null); toast(e.message || 'Erro ao abrir o modelo', 'err', 6000); }
   }
@@ -513,6 +517,7 @@ class App {
         return;
       }
       if (this.drag) { this.dragMove(e); return; }
+      if (this.partHold && reg?.kind === '3d') { const now = performance.now(); if (now - this.partHold.t > 40) { this.partHold.t = now; this.particles.spawn(this.S.part.kind, reg, this.S.part); } return; }
       if (this.stroking && this.stroke) {
         const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
         const r = this.stroke.reg.r; const rect = vp.renderer.domElement.getBoundingClientRect();
@@ -534,7 +539,8 @@ class App {
         nav = null; return;
       }
       if (this.drag) { this.dragEnd(); return; }
-      if (this.stroking) this.endStroke();
+      if (this.partHold) { this.partHold = null; return; }
+      if (this.stroking && this.stroke) this.endStroke();
     };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     el.addEventListener('pointerleave', () => { this.ui.cursor.style.display = 'none'; this.ui.cursorIn.style.display = 'none'; });
@@ -596,9 +602,20 @@ class App {
       const info = this.ensureStrokeTarget(); if (!info) return;
       this.tex.beginLiveStroke(this.jitterColor(this.S.color), false);
       const g = this.model.geometry; const vi = hit.faceRef.a;
-      const id = mode === 0 ? hit.part : mode === 2 ? g.attributes.islandId.getX(vi) : mode === 3 ? hit.face : g.attributes.meshId.getX(vi);
+      const id = mode === 0 ? hit.part : mode === 2 ? g.attributes.islandId.getX(vi) : mode === 3 ? Math.floor(vi / 3) : g.attributes.meshId.getX(vi);
       this.tex.fillParts(id, mode, this.S.restrict && this.anySelected());
       this.commitStroke(['Preencher peça', '', 'Preencher ilha UV', 'Preencher face', 'Preencher material'][mode] || 'Preencher');
+    } else if (tool === 'particles') {
+      if (reg.kind !== '3d') return toast('Partículas funcionam no 3D.');
+      if (!this.partStroke) {
+        if (!this.ensureStrokeTarget()) return;
+        this.painter.setBrush(this.S.brush);
+        this.tex.beginLiveStroke(this.jitterColor(this.S.color), false, { useCol: this.painter.isColorBrush, tint: !!this.S.brush.tint });
+        this.painter.lastCtx = { ...this.strokeCtx(reg), forceSurface: true };
+        this.partStroke = true; this.stroking = true;
+      }
+      this.partHold = { reg, t: 0 };
+      this.particles.spawn(this.S.part.kind, reg, this.S.part);
     } else if (tool === 'picker') {
       this.pickColorAt(reg);
     } else if (tool === 'select') {
@@ -688,7 +705,7 @@ class App {
     });
   }
 
-  isBrushTool(t = this.S.tool) { return t === 'brush' || t === 'eraser' || t === 'blur' || t === 'clone'; }
+  isBrushTool(t = this.S.tool) { return t === 'brush' || t === 'eraser' || t === 'blur' || t === 'clone' || t === 'particles'; }
   moveCursor(e, reg) {
     const showBrush = reg && this.isBrushTool();
     if (!showBrush) { this.ui.cursor.style.display = 'none'; this.ui.cursorIn.style.display = 'none'; if (this.S.tool !== 'select' && this.S.tool !== 'fill') this.viewport.displayMat.uniforms.uHover.value = -1; return; }
@@ -741,6 +758,7 @@ class App {
         case 'r': this.setTool('blur'); break;
         case 'd': this.setTool('gradient'); break;
         case 'k': this.setTool('stamp'); break;
+        case 'j': this.setTool('particles'); break;
         case 't': this.setTool('stamp'); this.ui.setLeftTab('text'); break;
         case 'm': this.S.sym = !this.S.sym; this.ui.refreshTools(); toast(this.S.sym ? 'Simetria X ligada' : 'Simetria desligada'); break;
         case 'x': this.swapColors(); break;
@@ -752,7 +770,7 @@ class App {
         case '1': this.setLayout('3d'); break;
         case '2': this.setLayout('split'); break;
         case '3': this.setLayout('2d'); break;
-        case 'l': this.viewport.mode.lit = !this.viewport.mode.lit; this.viewport.needsRender = true; this.ui.refreshView(); break;
+        case 'l': this.cycleLit(); break;
         case 'w': this.viewport.mode.wire = !this.viewport.mode.wire; this.viewport.needsRender = true; this.ui.refreshView(); break;
         case 'p': this.tex.setNearestView(!this.tex.nearestView); this.ui.refreshView(); break;
         case 'h': if (!this.model) break; if (e.altKey) this.showAll(); else if (e.shiftKey) this.isolateSelected(); else this.hideSelected(); break;
@@ -763,6 +781,7 @@ class App {
     addEventListener('keyup', (e) => { if (e.key === ' ') this._space(false); });
   }
 
+  cycleLit() { const m = this.viewport.mode; m.lit = m.lit === 2 ? 0 : m.lit ? 2 : 1; this.viewport.needsRender = true; this.ui.refreshView(); toast(['Sem luz (como a textura sai)', 'Com luz', 'Modo AC: luz simples do jogo'][m.lit]); }
   setLayout(l) { this.viewport.setLayout(l); if (l !== '3d') this.viewport.fit2D(); this.ui.refreshView(); }
 
   bindDrop() {
@@ -774,7 +793,7 @@ class App {
       e.preventDefault(); depth = 0; this.ui.drop.classList.remove('show');
       const f = e.dataTransfer.files[0]; if (!f) return;
       const ext = f.name.split('.').pop().toLowerCase();
-      if (['obj', 'fbx', 'glb', 'gltf'].includes(ext)) this.askNewProject(f);
+      if (MODEL_EXTS.includes(ext)) this.askNewProject(f);
       else if (ext === 'paintretro' || ext === 'zip') this.openProject(f);
       else if (f.type.startsWith('image/')) { if (!this.model) return toast('Abra um modelo antes de importar imagens.'); const img = new Image(); img.src = URL.createObjectURL(f); await img.decode(); const L = this.addLayer('paint', null, { name: f.name.replace(/\.[^.]+$/, '') }); this.tex.uploadImage(img, L.content, true); L.rev++; this.tex.changed(); }
       else toast('Arquivo não suportado: ' + f.name, 'err');
@@ -859,6 +878,10 @@ class App {
   loop() {
     requestAnimationFrame(this.loop);
     const t = this.tex;
+    if (this.model && t.ready && this.partStroke) {
+      if (this.particles.active) { const dabs = this.particles.step(this.S.part); if (dabs.length) { this.painter.queue.push(...dabs); } }
+      else if (!this.partHold) { this.painter.flush(t.strokeRT, this.partsTex, this.maps, t.strokeColRT); this.partStroke = false; this.stroking = false; this.commitStroke('Partículas'); }
+    }
     if (this.model && t.ready) {
       if (this.painter.pending) { this.painter.flush(t.strokeRT, this.partsTex, this.maps, t.strokeColRT); t.dirty = true; }
       if (t.dirty) { t.composite(); this.viewport.needsRender = true; }

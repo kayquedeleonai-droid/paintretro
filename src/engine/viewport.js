@@ -42,7 +42,7 @@ export class Viewport {
         void main(){ vUv=uv; vN=normal; vW=position; vPart=partId; vBary=bary; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
       fragmentShader: `
         ${PARTS_FN}
-        uniform sampler2D uMap; uniform sampler2D uAO; uniform sampler2D uEdge; uniform int uView; uniform bool uLit; uniform bool uWire;
+        uniform sampler2D uMap; uniform sampler2D uAO; uniform sampler2D uEdge; uniform int uView; uniform int uLit; uniform bool uWire;
         uniform vec3 uLight; uniform vec3 uCam; uniform float uHover; uniform bool uShowSel;
         varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vPart; varying vec3 vBary;
         void main(){
@@ -53,7 +53,8 @@ export class Viewport {
           else if(uView==2){ vec4 e = texture2D(uEdge, vUv); c = vec3(0.5) + vec3(e.r*0.5, e.r*0.4 - e.g*0.3, -e.g*0.5); }
           else c = texture2D(uMap, vUv).rgb;
           vec3 n = normalize(vN); if(!gl_FrontFacing) n = -n;
-          if(uLit){
+          if(uLit == 2){ float d = max(dot(n, uLight), 0.0); c *= 0.62 + 0.45*d; }
+          else if(uLit == 1){
             vec3 lc = pow(c, vec3(2.2));
             float d = max(dot(n, uLight), 0.0);
             vec3 V = normalize(uCam - vW); vec3 H = normalize(uLight + V);
@@ -69,7 +70,7 @@ export class Viewport {
         }`,
       uniforms: {
         uParts: { value: null }, uMap: { value: null }, uAO: { value: null }, uEdge: { value: null }, uView: { value: 0 },
-        uLit: { value: false }, uWire: { value: false }, uLight: { value: new THREE.Vector3(0.5, 0.8, 0.4).normalize() },
+        uLit: { value: 0 }, uWire: { value: false }, uLight: { value: new THREE.Vector3(0.5, 0.8, 0.4).normalize() },
         uCam: { value: new THREE.Vector3() }, uHover: { value: -1 }, uShowSel: { value: true },
       },
       side: THREE.DoubleSide,
@@ -247,7 +248,7 @@ export class Viewport {
     r.setRenderTarget(null); r.autoClear = false;
     r.setScissorTest(false); r.setViewport(0, 0, this.w, this.h); r.clear();
     const u = this.displayMat.uniforms;
-    u.uLit.value = this.mode.lit; u.uWire.value = this.mode.wire; u.uView.value = this.mode.mapView;
+    u.uLit.value = this.mode.lit === true ? 1 : (this.mode.lit || 0); u.uWire.value = this.mode.wire; u.uView.value = this.mode.mapView;
     if (!this.r3d.hidden) {
       const a = this.r3d;
       r.setScissorTest(true); r.setScissor(a.x, H - a.y - a.h, a.w, a.h); r.setViewport(a.x, H - a.y - a.h, a.w, a.h);

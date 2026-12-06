@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MD2Loader } from 'three/examples/jsm/loaders/MD2Loader.js';
 
 // Loads OBJ / FBX / GLB / GLTF into one merged, normalized, non-indexed geometry
 // with: position, normal, uv (OpenGL convention: v=0 at bottom of the image), partId, bary.
@@ -11,7 +12,9 @@ export async function loadModelFile(file) {
   return loadModelBuffer(buf, ext, file.name);
 }
 
-export async function loadModelBuffer(buf, ext, name = 'modelo') {
+export const MODEL_EXTS = ['obj', 'fbx', 'glb', 'gltf', 'md2', 'md3'];
+
+export async function loadModelBuffer(buf, ext, name = 'modelo', opts = {}) {
   let root; let flipV = false;
   if (ext === 'obj') {
     root = new OBJLoader().parse(new TextDecoder().decode(buf));
@@ -20,9 +23,16 @@ export async function loadModelBuffer(buf, ext, name = 'modelo') {
   } else if (ext === 'glb' || ext === 'gltf') {
     const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf, '', res, rej));
     root = gltf.scene; flipV = true; // glTF UV origin is top-left
+  } else if (ext === 'md2') {
+    const geo = new MD2Loader().parse(buf);
+    const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', geo.attributes.position); g2.setAttribute('normal', geo.attributes.normal); g2.setAttribute('uv', geo.attributes.uv);
+    root = new THREE.Group(); const m = new THREE.Mesh(g2); m.name = 'md2'; root.add(m);
+  } else if (ext === 'md3') {
+    root = parseMD3(buf);
   } else {
     throw new Error('Formato não suportado: .' + ext);
   }
+  if (opts.zUp) { const w = new THREE.Group(); w.rotation.x = -Math.PI / 2; w.add(root); root = w; }
   return buildModel(root, { flipV, name });
 }
 
@@ -249,4 +259,35 @@ export function makeDemoModel() {
   const r2 = new THREE.Mesh(ring2); r2.name = 'Aro'; r2.rotation.x = Math.PI / 2; r2.position.set(1.15, 1.0, 0.1);
   root.add(crate, lidM, barrel, r1, r2);
   return buildModel(root, { name: 'Demo' });
+}
+
+// Quake 3 / AssaultCube MD3 (frame 0, all surfaces).
+export function parseMD3(buf) {
+  const dv = new DataView(buf); const td = new TextDecoder();
+  const str = (o, n) => td.decode(new Uint8Array(buf, o, n)).replace(/\0.*$/s, '');
+  if (str(0, 4) !== 'IDP3') throw new Error('Arquivo MD3 inválido');
+  const numSurf = dv.getInt32(84, true); let ofs = dv.getInt32(100, true);
+  const root = new THREE.Group();
+  for (let s = 0; s < numSurf; s++) {
+    const b = ofs; const name = str(b + 4, 64);
+    const numVerts = dv.getInt32(b + 80, true), numTris = dv.getInt32(b + 84, true);
+    const ofsTris = dv.getInt32(b + 88, true), ofsST = dv.getInt32(b + 96, true), ofsXYZ = dv.getInt32(b + 100, true), ofsEnd = dv.getInt32(b + 104, true);
+    void numVerts;
+    const pos = [], nrm = [], uv = [];
+    const vp = (i) => { const o = b + ofsXYZ + i * 8; return [dv.getInt16(o, true) / 64, dv.getInt16(o + 2, true) / 64, dv.getInt16(o + 4, true) / 64, dv.getInt16(o + 6, true)]; };
+    for (let t = 0; t < numTris; t++) {
+      for (let k = 0; k < 3; k++) {
+        const vi = dv.getInt32(b + ofsTris + t * 12 + k * 4, true);
+        const [x, y, z, en] = vp(vi);
+        const lat = ((en >> 8) & 255) * 2 * Math.PI / 255, lng = (en & 255) * 2 * Math.PI / 255;
+        pos.push(x, y, z); nrm.push(Math.cos(lat) * Math.sin(lng), Math.sin(lat) * Math.sin(lng), Math.cos(lng));
+        uv.push(dv.getFloat32(b + ofsST + vi * 8, true), 1 - dv.getFloat32(b + ofsST + vi * 8 + 4, true));
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    const m = new THREE.Mesh(g); m.name = name || `surface${s}`; root.add(m);
+    ofs = b + ofsEnd;
+  }
+  return root;
 }

@@ -30,7 +30,7 @@ export function collectMeta(app) {
   return {
     app: 'PaintRetro', version: FORMAT_VERSION, uid: app.S.uid, name: app.S.name, size: t.size, precision: t.precision,
     savedAt: Date.now(),
-    model: app.source ? { name: app.source.name, ext: app.source.ext, file: 'model.' + app.source.ext } : { demo: true },
+    model: app.source ? { name: app.source.name, ext: app.source.ext, file: 'model.' + app.source.ext, zUp: !!app.source.zUp } : { demo: true },
     activeId: t.activeId, retro: { ...t.retro }, brush: { ...app.S.brush }, color: app.S.color, color2: app.S.color2,
     parts: app.model.parts.map((p) => [p.visible ? 1 : 0, p.selected ? 1 : 0]),
     camera: { dist: app.viewport.orbit.dist, theta: app.viewport.orbit.theta, phi: app.viewport.orbit.phi, target: app.viewport.orbit.target.toArray() },
@@ -78,7 +78,7 @@ export async function applyProject(app, meta, getLayerBytes, modelBuf, getRaw) {
   if (meta.version > FORMAT_VERSION) throw new Error('projeto feito numa versão mais nova do PaintRetro');
   let model;
   if (meta.model.demo) { model = makeDemoModel(); app.source = null; }
-  else { model = await loadModelBuffer(modelBuf, meta.model.ext, meta.model.name); app.source = { buf: modelBuf, ext: meta.model.ext, name: meta.model.name }; }
+  else { model = await loadModelBuffer(modelBuf, meta.model.ext, meta.model.name, { zUp: meta.model.zUp }); app.source = { buf: modelBuf, ext: meta.model.ext, name: meta.model.name, zUp: meta.model.zUp }; }
   meta.parts?.forEach((p, i) => { if (model.parts[i]) { model.parts[i].visible = !!p[0]; model.parts[i].selected = !!p[1]; } });
   app.S.name = meta.name || 'Projeto';
   app.S.uid = meta.uid || newUid();
@@ -114,7 +114,7 @@ export async function autosave(app) {
   const uid = app.S.uid; const meta = collectMeta(app);
   const keep = new Set();
   if (app.source && app._modelSaved !== uid) {
-    await kvSet(`M:${uid}`, { buf: app.source.buf, ext: app.source.ext, name: app.source.name });
+    await kvSet(`M:${uid}`, { buf: app.source.buf, ext: app.source.ext, name: app.source.name, zUp: app.source.zUp });
     app._modelSaved = uid;
   }
   if (app.source) keep.add(`M:${uid}`);

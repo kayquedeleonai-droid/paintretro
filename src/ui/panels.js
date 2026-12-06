@@ -8,6 +8,7 @@ import { ENV_PRESETS } from '../engine/env.js';
 import { ADJUSTMENTS, ADJ_ORDER } from '../engine/adjust.js';
 import { textPanel } from './text.js';
 import { SMART_MATERIALS } from '../engine/smartmat.js';
+import { PARTICLE_PRESETS } from '../engine/particles.js';
 import { brushColorCanvas, brushCanvas } from '../engine/brushes.js';
 
 const LOGO = `<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="6" fill="#12191c" stroke="#24363b"/><rect x="6" y="13" width="3" height="5" fill="#1b9fbf"/><rect x="9" y="10" width="3" height="8" fill="#38c6d6"/><rect x="12" y="7" width="3" height="11" fill="#6fe8de"/><rect x="15" y="5" width="3" height="3" fill="#d4fff9"/></svg>`;
@@ -23,7 +24,7 @@ export function buildUI(A) {
     ib('box', 'Só 3D|1', () => A.setLayout('3d'), { 'data-l': '3d' }),
     ib('columns-2', '3D + UV lado a lado|2', () => A.setLayout('split'), { 'data-l': 'split' }),
     ib('square-dashed-mouse-pointer', 'Só textura (UV)|3', () => A.setLayout('2d'), { 'data-l': '2d' }));
-  const litB = ib('sun', 'Visualizar com luz (o jogo usa sem luz)|L', () => { A.viewport.mode.lit = !A.viewport.mode.lit; A.viewport.needsRender = true; U.refreshView(); });
+  const litB = ib('sun', 'Visualização: sem luz (textura pura) → luz → modo AC (luz simples do jogo)|L', () => { A.cycleLit(); });
   const wireB = ib('grid-3x3', 'Mostrar wireframe|W', () => { A.viewport.mode.wire = !A.viewport.mode.wire; A.viewport.needsRender = true; U.refreshView(); });
   const pixB = ib('grid-2x2', 'Pixels nítidos (sem filtro)|P', () => { A.tex.setNearestView(!A.tex.nearestView); U.refreshView(); });
   const mapB = ib('layers-2', 'Ver mapa: cor final, AO ou bordas', (e) => menu(e.currentTarget, [
@@ -53,7 +54,7 @@ export function buildUI(A) {
   const tools = [
     ['brush', 'paintbrush', 'Pincel|B'], ['eraser', 'eraser', 'Borracha|E'], ['fill', 'paint-bucket', 'Balde: preenche a peça clicada (Shift: seleção)|G'],
     ['stamp', 'sticker', 'Carimbo/Decal: clique e arraste (tamanho + rotação)|K'], ['clone', 'stamp', 'Clonar (Alt+clique = origem)|S'], ['blur', 'droplet', 'Desfocar/suavizar pintura|R'],
-    ['gradient', 'blend', 'Gradiente (cor 1 → cor 2)|D'], ['picker', 'pipette', 'Conta-gotas|I'], ['select', 'mouse-pointer-click', 'Selecionar / isolar peças (duplo clique isola)|Q'],
+    ['gradient', 'blend', 'Gradiente (cor 1 → cor 2)|D'], ['particles', 'droplets', 'Partículas com gravidade: escorrido, chuva, respingo, poeira|J'], ['picker', 'pipette', 'Conta-gotas|I'], ['select', 'mouse-pointer-click', 'Selecionar / isolar peças (duplo clique isola)|Q'],
   ];
   const toolBtns = {};
   const symB = ib('flip-horizontal-2', 'Simetria no eixo X|M', () => { A.S.sym = !A.S.sym; U.refreshTools(); });
@@ -236,7 +237,7 @@ export function buildUI(A) {
     h('h2', {}, 'Pinte a textura final, direto no modelo'),
     h('p', {}, 'Sem bake de PBR: o que você vê é o que vai pro jogo. Importe um modelo com UV e comece a pintar com pressão da caneta, camadas e geradores.'),
     h('div.acts', {}, h('button.btn.primary', { onclick: () => A.openModelDialog() }, icon('folder-open'), 'Abrir modelo'), h('button.btn', { onclick: () => A.loadDemo() }, icon('box'), 'Testar com demo'), h('button.btn.ghost', { onclick: () => A.openProjectDialog() }, icon('file-box'), 'Abrir projeto')),
-    h('div.fmts', {}, ['OBJ', 'FBX', 'GLB', 'GLTF', '.paintretro'].map((f) => h('span', {}, f)))));
+    h('div.fmts', {}, ['OBJ', 'FBX', 'GLB', 'MD2', 'MD3', '.paintretro'].map((f) => h('span', {}, f)))));
   const labels = { l3: h('div.vlabel', {}, icon('box'), '3D'), l2: h('div.vlabel', {}, icon('square-dashed-mouse-pointer'), 'UV / Textura') };
   const divider = h('div.divider');
   const vtools = h('div.vtools', {},
@@ -271,6 +272,11 @@ export function buildUI(A) {
     const add = (...els) => toolOpts.append(...els);
     if (t === 'fill') add(h('span.tl', {}, 'Preencher'), seg([['Peça', 0, 'box'], ['Ilha UV', 2, 'square-dashed-mouse-pointer'], ['Face', 3, 'triangle'], ['Material', 4, 'layers-2'], ['Seleção', 1, 'scan-eye']], A.S.fillMode, (v) => { A.S.fillMode = v; }));
     else if (t === 'gradient') add(h('span.tl', {}, 'Gradiente'), seg([['Linear', 0, 'move-right'], ['Radial', 1, 'circle-dot']], A.S.gradRadial ? 1 : 0, (v) => { A.S.gradRadial = !!v; }), h('span.tl', {}, 'cor 1 → cor 2'));
+    else if (t === 'particles') { const P = A.S.part; add(seg(PARTICLE_PRESETS.map(([n, k, ic]) => [n, k, ic]), P.kind, (v) => { P.kind = v; }),
+      slider({ label: 'Qtde', min: 1, max: 20, step: 1, value: P.amount, onInput: (v) => { P.amount = v; } }),
+      slider({ label: 'Comprimento', min: 10, max: 600, step: 1, value: P.life, onInput: (v) => { P.life = v; } }),
+      slider({ label: 'Gota', min: 2, max: 120, step: 1, value: P.size, onInput: (v) => { P.size = v; } }),
+      slider({ label: 'Ondular', min: 0, max: 1, step: 0.01, value: P.wiggle, onInput: (v) => { P.wiggle = v; } })); }
     else if (t === 'blur') add(h('span.tl', {}, 'Força'), slider({ label: 'Raio', min: 1, max: 12, step: 1, value: A.S.blurR, onInput: (v) => { A.S.blurR = v; } }));
     else if (t === 'clone') add(h('span.tl', {}, A.cloneSrc ? 'Origem definida · pinte para clonar' : 'Alt+clique para definir a origem'));
     else if (t === 'stamp') add(h('span.tl', {}, 'Carimbo'), seg([['Tela', 'screen', 'monitor'], ['Superfície', 'surface', 'layers-3']], B.projection || 'screen', (v) => { B.projection = v; A.brushChanged(); }),
@@ -472,7 +478,7 @@ export function buildUI(A) {
     for (const [id, b] of Object.entries(toolBtns)) b.classList.toggle('on', A.S.tool === id);
     symB.classList.toggle('on', A.S.sym); restrictB.classList.toggle('on', A.S.restrict);
     U.refreshToolOpts?.();
-    const hints = { stamp: 'Carimbo · clique e arraste: distância = tamanho, direção = rotação', clone: 'Clonar · Alt+clique define origem', blur: 'Desfocar · suaviza a pintura da camada', gradient: 'Gradiente · arraste da cor 1 até a cor 2', brush: 'Pincel · Alt+arrastar gira · Ctrl+arrastar tamanho · Shift+clique linha reta', eraser: 'Borracha · ponta da caneta Wacom também apaga', fill: 'Balde · clique numa peça (Shift = peças selecionadas)', picker: 'Conta-gotas · clique para pegar a cor', select: 'Selecionar · Shift adiciona · duplo clique isola · H esconde' };
+    const hints = { particles: 'Partículas · use o pincel atual (cor/forma). Segure para soltar mais.', stamp: 'Carimbo · clique e arraste: distância = tamanho, direção = rotação', clone: 'Clonar · Alt+clique define origem', blur: 'Desfocar · suaviza a pintura da camada', gradient: 'Gradiente · arraste da cor 1 até a cor 2', brush: 'Pincel · Alt+arrastar gira · Ctrl+arrastar tamanho · Shift+clique linha reta', eraser: 'Borracha · ponta da caneta Wacom também apaga', fill: 'Balde · clique numa peça (Shift = peças selecionadas)', picker: 'Conta-gotas · clique para pegar a cor', select: 'Selecionar · Shift adiciona · duplo clique isola · H esconde' };
     status.tool.textContent = hints[A.S.tool] || '';
   };
   U.refreshSwatches = () => { c1.style.background = A.S.color; c2.style.background = A.S.color2; };
@@ -480,7 +486,7 @@ export function buildUI(A) {
   U.refreshView = () => {
     const vp = A.viewport; if (!vp) return;
     layoutSeg.querySelectorAll('.ib').forEach((b) => b.classList.toggle('on', b.dataset.l === vp.layout));
-    litB.classList.toggle('on', vp.mode.lit); wireB.classList.toggle('on', vp.mode.wire); pixB.classList.toggle('on', !!A.tex.nearestView);
+    litB.classList.toggle('on', !!vp.mode.lit); litB.dataset.tip = ['Visualização: sem luz (clique: luz)', 'Visualização: com luz (clique: modo AC)', 'Visualização: modo AC (clique: sem luz)'][vp.mode.lit ? (vp.mode.lit === 2 ? 2 : 1) : 0] + '|L'; wireB.classList.toggle('on', vp.mode.wire); pixB.classList.toggle('on', !!A.tex.nearestView);
     mapB.classList.toggle('on', vp.mode.mapView !== 0); retroB.classList.toggle('on', A.tex.retro.enabled);
     labels.l3.style.display = vp.layout === '2d' ? 'none' : 'flex'; labels.l3.style.left = '12px';
     labels.l2.style.display = vp.layout === '3d' ? 'none' : 'flex'; labels.l2.style.left = vp.layout === 'split' ? (vp.r2d.x + 12) + 'px' : '12px';
