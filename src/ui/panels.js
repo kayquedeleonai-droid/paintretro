@@ -764,12 +764,20 @@ export function buildUI(A) {
   new ResizeObserver(() => U.refreshView()).observe(viewEl);
 
   // ================= EXPORT DIALOG =================
-  U.openExport = () => {
+  U.openExport = async () => {
     if (!A.model) return toast('Abra um modelo primeiro.');
+    await A.loadExportPrefs();
     const r = A.tex.retro;
     const o = { size: r.enabled ? Math.min(r.res, 4096) : A.tex.size, format: 'png', quality: 0.92, retro: r.enabled, down: r.enabled ? r.down : 1, name: A.S.name };
+    const prev = A.exportPrefsFor(); if (prev) for (const k of Object.keys(prev)) if (prev[k] !== undefined) o[k] = prev[k];
+    const dirLbl = h('span', { style: { flex: '1', fontSize: '12px', color: 'var(--tx1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } });
+    const showDir = () => { dirLbl.textContent = A.exportDir ? A.exportDir.name : 'Nenhuma ainda (pergunta no primeiro Exportar)'; };
+    showDir();
+    const folderField = A.canPickFolder ? h('div.field', {}, h('label', {}, 'Pasta (lembrada · mesmo nome = substitui o arquivo)'),
+      h('div.row', { style: { gap: '8px', alignItems: 'center' } }, icon('folder'), dirLbl,
+        h('button.chip', { onclick: async () => { await A.chooseExportDir(); showDir(); } }, icon('folder-open'), A.exportDir ? 'Trocar' : 'Escolher'))) : null;
     const qual = slider({ label: 'Qualidade JPG', min: 0.5, max: 1, step: 0.01, value: o.quality, fmt: (v) => Math.round(v * 100) + '%', onInput: (v) => { o.quality = v; } });
-    qual.style.display = 'none';
+    qual.style.display = o.format === 'jpg' ? 'block' : 'none';
     const nameIn = h('input.cp-hex', { value: o.name, style: { textTransform: 'none', fontFamily: 'var(--font)' } });
     nameIn.addEventListener('keydown', (e) => e.stopPropagation());
     modal({
@@ -777,12 +785,15 @@ export function buildUI(A) {
       body: h('div', {},
         h('div.field', {}, h('label', {}, 'Nome do arquivo'), nameIn),
         h('div.field', {}, h('label', {}, 'Tamanho'), seg([128, 256, 512, 1024, 2048, 4096].map((v) => [v >= 1024 ? v / 1024 + 'K' : String(v), v]), o.size, (v) => { o.size = v; })),
-        h('div.field', {}, h('label', {}, 'Formato'), seg([['PNG', 'png', 'image'], ['JPG', 'jpg', 'image']], 'png', (v) => { o.format = v; qual.style.display = v === 'jpg' ? 'block' : 'none'; })),
+        folderField,
+        h('div.field', {}, h('label', {}, 'Formato'), seg([['PNG', 'png', 'image'], ['JPG', 'jpg', 'image']], o.format, (v) => { o.format = v; qual.style.display = v === 'jpg' ? 'block' : 'none'; })),
         qual,
         h('div.field', {}, h('label', {}, 'Redução de tamanho'), seg([['Pixel (nearest)', 0], ['Suave (média)', 1]], o.down, (v) => { o.down = v; })),
         toggle('Aplicar Estilo do jogo + retrô (noise, cor, posterizar, dither, paleta)', o.retro, (v) => { o.retro = v; }, 'gamepad-2'),
         h('div.hint', { style: { marginTop: '10px' } }, 'As bordas das ilhas de UV recebem preenchimento automático (padding), sem costura no jogo.')),
-      actions: [{ label: 'Vários projetos…', icon: 'files', run: () => A.batchExport() }, { label: 'Cancelar' }, { label: 'Exportar', icon: 'download', primary: true, run: () => { o.name = nameIn.value.trim() || 'textura'; A.exportTexture(o); } }],
+      actions: [{ label: 'Vários projetos…', icon: 'files', run: () => A.batchExport() }, { label: 'Cancelar' },
+        ...(A.canPickFolder ? [{ label: 'Só baixar', icon: 'download', run: () => { o.name = nameIn.value.trim() || 'textura'; A.exportTexture({ ...o, toFolder: false }); } }] : []),
+        { label: 'Exportar', icon: A.canPickFolder ? 'save' : 'download', primary: true, run: () => { o.name = nameIn.value.trim() || 'textura'; A.exportTexture(o); } }],
     });
   };
 

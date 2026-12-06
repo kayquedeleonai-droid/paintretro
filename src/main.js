@@ -26,7 +26,7 @@ import { initPWA } from './pwa.js';
 import { UVPlacer } from './ui/uvplace.js';
 import { TEXLIB, TEX_CATS, libCanvas, refCanvas, userTextures, addUserTexture, deleteUserTexture, setTexLoaded } from './engine/texlib.js';
 import { saveProjectZip, loadProjectBlob, autosave, findAutosave, recoverAutosave, newUid, saveVersion, loadVersion } from './engine/project.js';
-import { listVersions, deleteVersion, persistStorage } from './engine/storage.js';
+import { listVersions, deleteVersion, persistStorage, kvGet, kvSet } from './engine/storage.js';
 
 const DEFAULT_BRUSH = {
   presetId: 'round-hard', alpha: 'round', size: 40, flow: 1, opacity: 1, hardness: 0.85, spacing: 0.08,
@@ -154,6 +154,8 @@ class App {
   async batchExport() {
     const files = await pickFile('.paintretro,.zip', true); if (!files || !files.length) return;
     const fmt = 'png';
+    await this.loadExportPrefs();
+    const dir = this.canPickFolder ? await this.exportDirReady() : null; let nRep = 0;
     await this.runAutosave();
     const out = {}; let i = 0;
     for (const f of files) {
@@ -163,11 +165,13 @@ class App {
         const r = this.tex.retro; const size = r.enabled ? Math.min(r.res, this.tex.size) : this.tex.size;
         const c = this.tex.renderOutput(size, r.enabled, r.enabled ? r.down : 1);
         const b = await new Promise((res) => c.toBlob(res, 'image/png'));
-        out[`${this.S.name}.${fmt}`] = new Uint8Array(await b.arrayBuffer());
+        if (dir) { if ((await this.writeToExportDir(dir, `${this.S.name}.${fmt}`, b)) === 'replaced') nRep++; out[this.S.name] = true; }
+        else out[`${this.S.name}.${fmt}`] = new Uint8Array(await b.arrayBuffer());
       } catch (e) { console.error(e); toast(`Falhou: ${f.name}`, 'err'); }
     }
     const { zipSync } = await import('three/examples/jsm/libs/fflate.module.js');
-    download(new Blob([zipSync(out, { level: 0 })], { type: 'application/zip' }), 'texturas.zip');
+    if (dir) toast(`${Object.keys(out).length} textura(s) em ${dir.name}${nRep ? ` (${nRep} substituída(s))` : ''}`, 'ok', 5000);
+    else download(new Blob([zipSync(out, { level: 0 })], { type: 'application/zip' }), 'texturas.zip');
     this.progress('Voltando ao projeto…', 0.95);
     const meta = await findAutosave(); if (meta) await recoverAutosave(this, meta).catch(() => {});
     this.progress(null); toast(`${Object.keys(out).length} texturas exportadas em texturas.zip`, 'ok');
@@ -1498,15 +1502,66 @@ class App {
       cur.length ? h('div.plist', {}, cur.map(row)) : h('div.hint', {}, 'Nenhuma versão deste projeto ainda.'),
       others.length ? [h('div.pal-title', {}, 'Outros projetos'), h('div.plist', {}, others.map(row))] : null) });
   }
-  async exportTexture({ size, format, quality, retro, down, name }) {
+  // ---------------- export folder (remembered; same name = replaced) ----------------
+  get canPickFolder() { return !!window.showDirectoryPicker; }
+  async loadExportPrefs() {
+    if (this._expLoaded) return; this._expLoaded = true;
+    try { this.exportDir = (await kvGet('exportDir')) || null; } catch { this.exportDir = null; }
+    try { this.exportLast = (await kvGet('exportLast')) || {}; } catch { this.exportLast = {}; }
+  }
+  // remembered settings for this project (falls back to the last export of any project)
+  exportPrefsFor() { const L = this.exportLast || {}; return L.byUid?.[this.S.uid] || L.last || null; }
+  async rememberExport(o) {
+    const L = this.exportLast || (this.exportLast = {}); const rec = { size: o.size, format: o.format, quality: o.quality, retro: o.retro, down: o.down, name: o.name };
+    L.last = { ...rec, name: undefined }; L.byUid = { ...(L.byUid || {}), [this.S.uid]: rec };
+    try { await kvSet('exportLast', L); } catch (e) { console.warn(e); }
+  }
+  async chooseExportDir() {
+    if (!this.canPickFolder) return null;
+    try {
+      const d = await window.showDirectoryPicker({ id: 'paintretro-export', mode: 'readwrite', startIn: this.exportDir || 'pictures' });
+      this.exportDir = d; await kvSet('exportDir', d).catch(() => {});
+      return d;
+    } catch (e) { if (e.name !== 'AbortError') toast('Não foi possível usar essa pasta: ' + e.message, 'err'); return null; }
+  }
+  async exportDirReady() {
+    let d = this.exportDir;
+    if (!d) d = await this.chooseExportDir();
+    if (!d) return null;
+    if (!d.queryPermission) return d;
+    let p = await d.queryPermission({ mode: 'readwrite' });
+    if (p !== 'granted') p = await d.requestPermission({ mode: 'readwrite' });
+    if (p !== 'granted') { toast('Sem permissão para gravar na pasta. Escolha a pasta de novo.', 'err'); return null; }
+    return d;
+  }
+  // writes name into the export folder, replacing a file with the same name. Returns 'new' | 'replaced'.
+  async writeToExportDir(d, name, blob) {
+    let existed = true; try { await d.getFileHandle(name); } catch { existed = false; }
+    const fh = await d.getFileHandle(name, { create: true }); const w = await fh.createWritable();
+    await w.write(blob); await w.close();
+    return existed ? 'replaced' : 'new';
+  }
+
+  async exportTexture(o) {
+    const { size, format, quality, retro, down, name } = o;
+    const fname = `${name}.${format}`;
+    // ask for the folder first (needs the click that opened it)
+    const d = this.canPickFolder && o.toFolder !== false ? await this.exportDirReady() : null;
+    if (this.canPickFolder && o.toFolder !== false && !d) return;
     this.progress('Exportando…', 0.5);
     await new Promise((r) => setTimeout(r, 30));
     try {
       const canvas = this.tex.renderOutput(size, retro, down);
       const mime = format === 'jpg' ? 'image/jpeg' : 'image/png';
       const blob = await new Promise((res) => canvas.toBlob(res, mime, quality));
-      download(blob, `${name}.${format}`);
-      toast(`Exportado ${size}×${size} ${format.toUpperCase()}`, 'ok');
+      await this.rememberExport(o);
+      if (d) {
+        const st = await this.writeToExportDir(d, fname, blob);
+        toast(`${st === 'replaced' ? 'Substituído' : 'Salvo'}: ${d.name}/${fname} (${size}×${size})`, 'ok', 4000);
+      } else {
+        download(blob, fname);
+        toast(`Exportado ${size}×${size} ${format.toUpperCase()}`, 'ok');
+      }
     } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 'err'); }
     this.progress(null);
   }
