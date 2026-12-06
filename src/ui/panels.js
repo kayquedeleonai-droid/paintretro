@@ -2,7 +2,7 @@ import { h, icon, ib, slider, select, seg, toggle, popover, menu, modal, toast, 
 import { ColorPicker, miniPicker } from './color.js';
 import { curveEditor, CURVE_PRESETS } from './curve.js';
 import { BRUSH_PRESETS, brushPreview, registerCustomAlpha } from '../engine/brushes.js';
-import { GENERATORS, GEN_ORDER, MASK_ORDER, EDGE_PARAMS, EDGE_GENS, defaultParams } from '../engine/generators.js';
+import { GENERATORS, GEN_ORDER, MASK_ORDER, EDGE_PARAMS, EDGE_GENS, RELIEF_PARAMS, NO_RELIEF, defaultParams } from '../engine/generators.js';
 import { BLEND_MODES } from '../engine/glsl.js';
 import { ENV_PRESETS } from '../engine/env.js';
 import { ADJUSTMENTS, ADJ_ORDER } from '../engine/adjust.js';
@@ -569,6 +569,9 @@ export function buildUI(A) {
       }
       if (g.actions) ps.append(h('div.chips', { style: { marginTop: '8px' } }, g.actions.map((ac) => h('button.chip', { onclick: () => A.genAction(L, ac.id) }, icon(ac.icon), ac.label))));
       propsEl.append(ps);
+      if (L.type === 'gen' && !NO_RELIEF.has(L.genType) && !g.mask) propsEl.append(h('div.sec', {}, h('div.sec-h', {}, icon('mountain'), 'Relevo (normal map)'),
+        h('div.hint', { style: { marginBottom: '8px' } }, 'O próprio desenho deste gerador vira relevo (fibra da madeira, pernas da corda, arranhões…) e a luz desse relevo é gravada na cor. 0 = desligado.'),
+        ...paramControls(RELIEF_PARAMS, L.params, (k, v, b) => A.setParam(L, k, v, b))));
       if (L.type === 'gen' && EDGE_GENS.has(L.genType)) propsEl.append(h('div.sec', {}, h('div.sec-h', {}, icon('brush'), 'Estilo da borda'),
         h('div.hint', { style: { marginBottom: '8px' } }, 'Procedural = borda gerada. Pinceladas/Lascas/Cerdas = borda com cara de pintada à mão.'),
         ...paramControls(EDGE_PARAMS, L.params, (k, v, b) => A.setParam(L, k, v, b))));

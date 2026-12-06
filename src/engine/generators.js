@@ -177,6 +177,7 @@ export const GENERATORS = {
   },
   edgewear: {
     name: 'Desgaste de borda', icon: 'scissors-line-dashed', blend: 0, opacity: 1,
+    reliefDef: { rl: 0.8, rlSrc: 3, rlSize: 0.003, rlCav: 0.2 },
     desc: 'Lascas e tinta gasta nas quinas. Use máscara preta e pinte onde quiser.',
     params: [
       { k: 'color', t: 'color', v: '#b9b3a6', label: 'Cor' },
@@ -201,6 +202,7 @@ export const GENERATORS = {
   },
   rust: {
     name: 'Ferrugem', icon: 'droplets', blend: 0, opacity: 1,
+    reliefDef: { rl: 0.8, rlSrc: 2, rlSize: 0.004, rlCav: 0.3 },
     params: [
       { k: 'dark', t: 'color', v: '#4a2210', label: 'Cor escura' },
       { k: 'light', t: 'color', v: '#b4561e', label: 'Cor clara' },
@@ -295,6 +297,7 @@ export const GENERATORS = {
   },
   wood: {
     name: 'Madeira', icon: 'trees', blend: 0, opacity: 1,
+    reliefDef: { rl: 0.9, rlSrc: 1, rlSize: 0.004, rlCav: 0.5 },
     desc: 'Madeira procedural: tábuas, só fibras, anéis de topo, compensado ou veio largo (catedral). Nós, empeno, variação por tábua, emendas e madeira velha/rachada.',
     params: [
       { k: 'style', t: 'select', v: 0, options: ['Tábuas com anéis', 'Só fibras (veio reto)', 'Anéis de topo (tora cortada)', 'Compensado', 'Veio largo (catedral)'], label: 'Tipo' },
@@ -410,6 +413,7 @@ export const GENERATORS = {
   },
   brushed: {
     name: 'Escovado / estrias', icon: 'align-justify', blend: 3, opacity: 0.7,
+    reliefDef: { rl: 0.4, rlSrc: 0, rlSize: 0.002, rlCav: 0 },
     desc: 'Estrias finas de metal escovado: reto, circular (torneado) ou pela UV. Modo Sobrepor: clareia e escurece por cima da base.',
     params: [
       { k: 'light', t: 'color', v: '#e6ebf0', label: 'Estria clara' },
@@ -439,6 +443,7 @@ export const GENERATORS = {
   },
   rope: {
     name: 'Corda', icon: 'cable', blend: 0, opacity: 1,
+    reliefDef: { rl: 1.2, rlSrc: 0, rlSize: 0.004, rlCav: 0.6 },
     desc: 'Corda torcida procedural: pernas em espiral, sulcos, fibras e fiapos. Use "Pela UV" quando a corda está aberta ao longo da UV.',
     params: [
       { k: 'mode', t: 'select', v: 0, options: ['Pela UV (comprimento em U)', 'Pela UV (comprimento em V)', 'Eixo X (3D)', 'Eixo Y (3D)', 'Eixo Z (3D)'], label: 'Direção' },
@@ -509,6 +514,7 @@ export const GENERATORS = {
   },
   peel: {
     name: 'Tinta descascando', icon: 'layers-3', blend: 0, opacity: 1,
+    reliefDef: { rl: 1.2, rlSrc: 2, rlSize: 0.003, rlCav: 0.4 },
     desc: 'Placas de tinta soltando, revelando o material de baixo, com contorno e sombra.',
     params: [
       { k: 'under', t: 'color', v: '#8a8f94', label: 'Material de baixo' },
@@ -766,7 +772,7 @@ export const GENERATORS = {
       { k: 'seed', t: 'seed', v: 1, label: 'Semente' },
     ],
     body: `
-      float raw = p_type < 0.5 ? fbm01(P*p_scale + SEED, 5) : p_type < 1.5 ? 1.0 - voronoi(P*p_scale + SEED).x : scratchField(P*p_scale + SEED, 0.4, 0.04, 0.6);
+      float raw = p_type < 0.5 ? fbm01(P*p_scale + SEED, 5) : p_type < 1.5 ? 1.0 - voronoi(P*p_scale + SEED).x : scratchTri(P*p_scale + SEED, N, 0.4, 0.04, 0.6);
       if(p_invert > 0.5) raw = 1.0 - raw;
       float m = levels(raw, 1.0 - p_amount, p_contrast);
       return vec4(m, raw, 0.0, 1.0);`,
@@ -825,6 +831,7 @@ export const GENERATORS = {
   },
   scratches: {
     name: 'Arranhões', icon: 'slash', blend: 0, opacity: 0.9,
+    reliefDef: { rl: 1.2, rlSrc: 3, rlSize: 0.0025, rlCav: 0.6 },
     params: [
       { k: 'color', t: 'color', v: '#d6d1c6', label: 'Cor' },
       { k: 'density', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Densidade' },
@@ -834,8 +841,8 @@ export const GENERATORS = {
       { k: 'seed', t: 'seed', v: 5, label: 'Semente' },
     ],
     body: `
-      float m = scratchField(P*p_scale + SEED, p_len, p_width, p_density);
-      m = max(m, scratchField(P*p_scale*2.3 + SEED + 40.0, p_len, p_width*0.7, p_density*0.7)*0.8);
+      float m = scratchTri(P*p_scale + SEED, N, p_len, p_width, p_density);
+      m = max(m, scratchTri(P*p_scale*2.3 + SEED + 40.0, N, p_len, p_width*0.7, p_density*0.7)*0.8);
       return vec4(p_color, m);`,
   },
   handpaint: {
@@ -890,6 +897,22 @@ export const EDGE_PARAMS = [
   { k: 'xesc', t: 'range', v: 6, min: 0.5, max: 40, step: 0.1, label: 'Escala' },
   { k: 'xeang', t: 'range', v: 30, min: -90, max: 90, step: 1, label: 'Ângulo da pincelada', unit: '°' },
 ];
+// Relief shared by every generator: its own pattern (same params, same seed) becomes a height map, and the
+// resulting normal-map shading is baked into the colour (wood grain, rope strands, scratches… get real relief).
+export const RELIEF_PARAMS = [
+  { k: 'rl', t: 'range', v: 0, min: 0, max: 3, step: 0.01, label: 'Força do relevo' },
+  { k: 'rlSrc', t: 'select', v: 0, options: ['Claro = alto', 'Escuro = alto', 'Opacidade = alto (relevo saltado)', 'Opacidade = fundo (sulco, arranhão)'], label: 'Altura vem de' },
+  { k: 'rlSize', t: 'range', v: 0.006, min: 0.0015, max: 0.05, step: 0.0005, curve: 2, label: 'Escala do detalhe' },
+  { k: 'rlHard', t: 'range', v: 0.4, min: 0, max: 1, step: 0.01, label: 'Dureza (cel)' },
+  { k: 'rlCav', t: 'range', v: 0.3, min: 0, max: 1, step: 0.01, label: 'Escurecer sulcos' },
+  { k: 'rlHi', t: 'color', v: '#fff2d8', label: 'Cor do relevo iluminado' },
+  { k: 'rlLo', t: 'color', v: '#1c1712', label: 'Cor do relevo na sombra' },
+  { k: 'rlFollow', t: 'select', v: 0, options: ['Seguir a Luz estilizada', 'Direção própria'], label: 'Luz do relevo' },
+  { k: 'rlAz', t: 'range', v: -45, min: -180, max: 180, step: 1, label: 'Direção', unit: '°' },
+  { k: 'rlEl', t: 'range', v: 45, min: -90, max: 90, step: 1, label: 'Altura', unit: '°' },
+];
+export const NO_RELIEF = new Set(['light', 'gradient', 'fill', 'ao']);
+
 export const EDGE_GENS = new Set(['dirt', 'rust', 'dust', 'moss', 'grunge', 'edgewear', 'peel', 'snow', 'burn']);
 
 export const MASK_ORDER = ['m_edges', 'm_cavity', 'm_ao', 'm_dir', 'm_height', 'm_streak', 'm_noise', 'm_hp', 'dirt', 'rust', 'dust', 'edgewear', 'grunge', 'scratches', 'moss', 'snow', 'peel', 'burn'];
@@ -897,7 +920,8 @@ export const GEN_ORDER = ['hpdetail', 'light', 'hdr', 'metal', 'diag', 'brushed'
 
 export function defaultParams(type) {
   const g = GENERATORS[type]; const o = {};
-  for (const p of [...g.params, ...(g.extra || []), ...EDGE_PARAMS]) o[p.k] = Array.isArray(p.v) ? structuredClone(p.v) : p.v;
+  for (const p of [...g.params, ...(g.extra || []), ...EDGE_PARAMS, ...RELIEF_PARAMS]) o[p.k] = Array.isArray(p.v) ? structuredClone(p.v) : p.v;
+  Object.assign(o, g.reliefDef || {});
   return o;
 }
 
@@ -911,15 +935,16 @@ export function generatorMaterial(type, asMask = false) {
   const ck = type + (asMask ? ':m' : '');
   if (cache[ck]) return cache[ck];
   const g = GENERATORS[type];
-  const all = [...g.params, ...(g.extra || []), ...EDGE_PARAMS];
+  const all = [...g.params, ...(g.extra || []), ...EDGE_PARAMS, ...RELIEF_PARAMS];
+  const relief = !asMask && !NO_RELIEF.has(type) && !g.mask;
   const decl = all.map((p) => p.t === 'points' ? `uniform vec4 p_${p.k}[16]; uniform float p_${p.k}N;` : `uniform ${p.t === 'color' ? 'vec3' : p.t === 'env' ? 'sampler2D' : 'float'} p_${p.k};`).join('\n');
-  const uniforms = { uAO: { value: null }, uEdge: { value: null }, uTile: { value: false }, uHP: { value: null }, uSM: { value: null }, uLVP: { value: new THREE.Matrix4() }, uSMOn: { value: false }, uSMTexel: { value: 1 / 2048 }, uSMBias: { value: 0.002 }, uSMEps: { value: 0.0004 } };
+  const uniforms = { uAO: { value: null }, uEdge: { value: null }, uTile: { value: false }, uHP: { value: null }, uSM: { value: null }, uLVP: { value: new THREE.Matrix4() }, uSMOn: { value: false }, uSMTexel: { value: 1 / 2048 }, uSMBias: { value: 0.002 }, uSMEps: { value: 0.0004 }, uRlL: { value: new THREE.Vector3(-0.5, 0.7, 0.5).normalize() } };
   for (const p of all) { if (p.t === 'points') { uniforms['p_' + p.k] = { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }; uniforms['p_' + p.k + 'N'] = { value: 0 }; } else uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : p.t === 'env' ? null : 0 }; }
   const mat = new THREE.ShaderMaterial({
     vertexShader: UV_VERT,
     fragmentShader: `
       uniform sampler2D uAO; uniform sampler2D uEdge; uniform bool uTile; uniform sampler2D uHP;
-      uniform sampler2D uSM; uniform mat4 uLVP; uniform bool uSMOn; uniform float uSMTexel; uniform float uSMBias; uniform float uSMEps;
+      uniform sampler2D uSM; uniform mat4 uLVP; uniform bool uSMOn; uniform float uSMTexel; uniform float uSMBias; uniform float uSMEps; uniform vec3 uRlL;
       ${decl}
       varying vec3 vPos; varying vec3 vNrm; varying vec2 vUv;
       ${NOISE}
@@ -968,6 +993,35 @@ export function generatorMaterial(type, asMask = false) {
           P = P0; vec4 a = gen(); P = P0 - vec3(2.0,0.0,0.0); vec4 b = gen(); P = P0 - vec3(0.0,2.0,0.0); vec4 cc = gen(); P = P0 - vec3(2.0,2.0,0.0); vec4 d = gen();
           c = a*(1.0-u)*(1.0-v) + b*u*(1.0-v) + cc*(1.0-u)*v + d*u*v;
         } else c = gen();
+        ${relief ? `
+        if (p_rl > 0.001 && !uTile) {
+          vec3 P0 = vPos; float e = p_rlSize;
+          #define RLH(v) (p_rlSrc < 0.5 ? dot((v).rgb, vec3(0.299,0.587,0.114)) * (v).a : (p_rlSrc < 1.5 ? (1.0 - dot((v).rgb, vec3(0.299,0.587,0.114))) * (v).a : (p_rlSrc < 2.5 ? (v).a : 1.0 - (v).a)))
+          float h0 = RLH(c);
+          P = P0 + vec3(e,0.0,0.0); vec4 t1 = gen(); float hx = RLH(t1);
+          P = P0 + vec3(0.0,e,0.0); vec4 t2 = gen(); float hy = RLH(t2);
+          P = P0 + vec3(0.0,0.0,e); vec4 t3 = gen(); float hz = RLH(t3);
+          float lap = 0.0;
+          if (p_rlCav > 0.001) {
+            P = P0 - vec3(e,0.0,0.0); vec4 t4 = gen(); P = P0 - vec3(0.0,e,0.0); vec4 t5 = gen(); P = P0 - vec3(0.0,0.0,e); vec4 t6 = gen();
+            lap = (hx + hy + hz + RLH(t4) + RLH(t5) + RLH(t6)) / 6.0 - h0;
+          }
+          P = P0;
+          vec3 grad = vec3(hx - h0, hy - h0, hz - h0) / e;
+          vec3 gT = grad - N * dot(grad, N);
+          vec3 Nb = normalize(N - gT * p_rl * 0.02);
+          vec3 Lr = p_rlFollow < 0.5 ? uRlL : dirFromAngles(p_rlAz, p_rlEl);
+          float df = dot(Nb, Lr) - dot(N, Lr);
+          float d2 = mix(df * 1.6, sign(df) * smoothstep(0.0, 0.12, abs(df)), p_rlHard);
+          // relief shading is composited over the layer: it also shows around transparent details (lips of a scratch)
+          vec3 tint = d2 > 0.0 ? p_rlHi : p_rlLo;
+          float ra = clamp(abs(d2), 0.0, 1.0) * 0.85;
+          float ca = clamp(lap * p_rlCav * 30.0, 0.0, 0.85);
+          vec4 o = vec4(tint, ra);
+          o = vec4(mix(o.rgb, p_rlLo, ca / max(ca + o.a*(1.0-ca), 1e-4)), ca + o.a*(1.0-ca));
+          float na = o.a + c.a*(1.0 - o.a);
+          c = vec4((o.rgb*o.a + c.rgb*c.a*(1.0 - o.a)) / max(na, 1e-4), na);
+        }` : ''}
         ${asMask && !g.mask ? 'c = vec4(c.a, c.a, 0.0, 1.0);' : ''}
         gl_FragColor = vec4(clamp(c.rgb, 0.0, 1.0), clamp(c.a, 0.0, 1.0));
       }`,
@@ -979,7 +1033,7 @@ export function generatorMaterial(type, asMask = false) {
 
 export function applyParams(mat, type, params, layer) {
   const g = GENERATORS[type];
-  for (const p of [...g.params, ...(g.extra || []), ...EDGE_PARAMS]) {
+  for (const p of [...g.params, ...(g.extra || []), ...EDGE_PARAMS, ...RELIEF_PARAMS]) {
     const v = params[p.k] ?? p.v;
     if (p.t === 'points') { const arr = (v || []).slice(0, 16); arr.forEach((q, i) => mat.uniforms['p_' + p.k].value[i].set(q[0], q[1], q[2], q[3] ?? 1)); mat.uniforms['p_' + p.k + 'N'].value = arr.length; }
     else if (p.t === 'env') mat.uniforms['p_' + p.k].value = (v === 'custom' && layer?.envTex) ? layer.envTex : envTexture(v === 'custom' ? 'studio' : v);

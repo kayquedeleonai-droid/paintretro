@@ -332,6 +332,9 @@ export class TextureSet {
     mat.uniforms.uAO.value = this.aoMap.texture; mat.uniforms.uEdge.value = this.edgeMap.texture; mat.uniforms.uTile.value = !!this.model?.tile; mat.uniforms.uHP.value = this.hpMap?.texture || null;
     const pr = L.params || {};
     mat.uniforms.uSMOn.value = false;
+    // relief follows the (first visible) stylized light
+    const LL = this.layers.find((l) => l.type === 'gen' && l.genType === 'light' && l.visible);
+    if (LL) { const az = THREE.MathUtils.degToRad(LL.params.az), el = THREE.MathUtils.degToRad(LL.params.el); mat.uniforms.uRlL.value.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).normalize(); }
     if (L.genType === 'light' && pr.cast > 0.001 && !this.model?.tile) {
       const az = THREE.MathUtils.degToRad(pr.az), el = THREE.MathUtils.degToRad(pr.el);
       const dir = new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).normalize();
@@ -340,6 +343,7 @@ export class TextureSet {
     }
     this.gpu.runUV(mat, L.content, true, [0, 0, 0, 0]);
     L.rev++; this.dirty = true;
+    if (L.genType === 'light' && !this._rlBusy) { this._rlBusy = true; for (const o of this.layers) if (o !== L && o.type === 'gen' && o.params?.rl > 0.001 && !(o.params.rlFollow > 0.5)) this.regenerate(o); this._rlBusy = false; }
   }
 
   changed() { this.dirty = true; this.onChange?.(); }

@@ -76,6 +76,28 @@ float scratchField(vec3 x, float len, float width, float density){
   }
   return m;
 }
+// 2D scratches (segments lying in a plane), so they read as lines on the surface instead of dots
+float scratch2(vec2 x, float len, float width, float density){
+  vec2 p=floor(x); vec2 f=fract(x); float m=0.0;
+  for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
+    vec2 b=vec2(float(i),float(j)); vec2 c=p+b; vec3 c3=vec3(c, 3.3);
+    if(hash13(c3+7.7)>density) continue;
+    vec2 center=b+hash33(c3).xy;
+    vec2 dir=normalize(hash33(c3+17.3).xy-0.5+1e-4);
+    vec2 r=f-center; float L=len*(0.5+hash13(c3+1.3));
+    float t=clamp(dot(r,dir),-L,L);
+    float taper=1.0-pow(abs(t)/L,2.0);
+    float w=width*(0.4+0.6*hash13(c3+3.1))*taper;
+    float d=length(r-dir*t);
+    m=max(m,1.0-smoothstep(w*0.4,w,d));
+  }
+  return m;
+}
+// triplanar wrapper: scratches projected on the faces of the object
+float scratchTri(vec3 x, vec3 n, float len, float width, float density){
+  vec3 w = pow(abs(n), vec3(6.0)); w /= (w.x+w.y+w.z+1e-5);
+  return scratch2(x.zy, len, width, density)*w.x + scratch2(x.xz + 11.0, len, width, density)*w.y + scratch2(x.xy + 23.0, len, width, density)*w.z;
+}
 `;
 
 export const BLEND = /* glsl */ `
