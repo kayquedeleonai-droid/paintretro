@@ -305,8 +305,14 @@ class App {
   // ---------------- layers ----------------
   addLayer(type, genType, opts = {}) {
     if (!this.model) return toast('Abra um modelo primeiro.');
+    // a second stylized light adds to the first one (keeps the colour's hue) instead of multiplying over it
+    let extraLight = false;
+    if (genType === 'light' && opts.blend === undefined && this.tex.layers.some((l) => l.type === 'gen' && l.genType === 'light' && l.visible)) {
+      extraLight = true; opts = { ...opts, blend: 15, name: opts.name || 'Luz adicional', params: { fill: 0, floorV: 0, ...(opts.params || {}) } };
+    }
     const L = this.tex.createLayer(type, genType, opts);
-    const idx = this.tex.insertLayer(L);
+    const idx = this.tex.insertLayer(L, extraLight ? this.tex.layers.length : null);
+    if (extraLight) toast('Luz adicional: soma com a luz principal e devolve a cor original onde ela ilumina (mesclagem "Luz adicional").', 'info', 5000);
     this.pushStruct('Nova camada', () => { this.tex.removeLayer(L); }, () => { this.tex.insertLayer(L, idx); }, () => { if (!this.tex.layers.includes(L)) { L.content.dispose(); L.mask?.dispose(); } });
     this.dirtyDoc();
     return L;

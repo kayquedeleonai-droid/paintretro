@@ -69,7 +69,7 @@ export class TextureSet {
     this.compMat = gpu.pass(`
       ${BLEND}
       uniform sampler2D uBase; uniform sampler2D uLayer; uniform sampler2D uMask; uniform bool uHasMask;
-      uniform float uOpacity; uniform int uBlend; uniform bool uLive;
+      uniform float uOpacity; uniform int uBlend; uniform bool uLive; uniform sampler2D uPre;
       ${STROKE.glsl}
       ${MG.glsl}
       void main(){
@@ -80,8 +80,12 @@ export class TextureSet {
         if(uLive) applyStroke(L, m, p);
         m = applyMG(m, p);
         float a = L.a*m*uOpacity;
-        gl_FragColor = vec4(mix(b, blendMode(b, L.rgb, uBlend), a), 1.0);
-      }`, { uBase: { value: null }, uLayer: { value: null }, uMask: { value: null }, uHasMask: { value: false }, uOpacity: { value: 1 }, uBlend: { value: 0 }, uLive: { value: false }, ...STROKE.uniforms(), ...MG.uniforms() });
+        vec3 r;
+        // additional light: lights the colour as it was BEFORE the main light (keeps its hue), the brighter result wins
+        if (uBlend == 15) { vec3 pre = texelFetch(uPre, p, 0).rgb; r = max(b, blendMode(pre, L.rgb, 14)); }
+        else r = blendMode(b, L.rgb, uBlend);
+        gl_FragColor = vec4(mix(b, r, a), 1.0);
+      }`, { uPre: { value: null }, uBase: { value: null }, uLayer: { value: null }, uMask: { value: null }, uHasMask: { value: false }, uOpacity: { value: 1 }, uBlend: { value: 0 }, uLive: { value: false }, ...STROKE.uniforms(), ...MG.uniforms() });
     this.groupMat = gpu.pass(`
       ${BLEND}
       uniform sampler2D uBase; uniform sampler2D uGroup; uniform sampler2D uMask; uniform bool uHasMask;
@@ -482,6 +486,7 @@ export class TextureSet {
       }
     }
     if (!a) { a = this.tmp(); g.fill(a, [0, 0, 0, 1]); }
+    this._preSet = false;
     this.result = this.compList(root.slice(startIdx), a);
     this.post();
     this.dirty = false;
@@ -491,6 +496,11 @@ export class TextureSet {
     const g = this.gpu; const st = this.stroke;
     for (const L of items) {
       if (!L.visible) continue;
+      // remember the unlit colour (before the first lighting layer) for the additional lights
+      if (L.type !== 'group' && (L.blend === 14 || L.blend === 15) && !this._preSet) {
+        if (!this.preRT || this.preRT.width !== this.size) { this.preRT?.dispose(); this.preRT = g.rt(this.size, this.size, { ...this.nOpts, type: g.halfType }); }
+        g.copy(a, this.preRT); this._preSet = true;
+      }
       const live = st.live && st.layerId === L.id;
       const b = this.tmp();
       if (L.type === 'group') {
@@ -512,7 +522,7 @@ export class TextureSet {
         const u = this.compMat.uniforms;
         u.uBase.value = a.texture; u.uLayer.value = L.content.texture;
         u.uHasMask.value = !!L.mask; u.uMask.value = L.mask ? L.mask.texture : L.content.texture;
-        u.uOpacity.value = L.opacity; u.uBlend.value = L.blend;
+        u.uOpacity.value = L.opacity; u.uBlend.value = L.blend; u.uPre.value = this.preRT?.texture || a.texture;
         u.uLive.value = live && !(st.target === 'mask' && !L.mask); if (live) this.setStrokeUniforms(u);
         this.setMG(u, L);
         g.run(this.compMat, b, true);
