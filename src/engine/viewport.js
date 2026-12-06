@@ -37,14 +37,16 @@ export class Viewport {
 
     this.displayMat = new THREE.ShaderMaterial({
       vertexShader: `
-        attribute float partId; attribute vec3 bary;
-        varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vPart; varying vec3 vBary;
-        void main(){ vUv=uv; vN=normal; vW=position; vPart=partId; vBary=bary; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+        attribute float partId; attribute vec3 bary; attribute float islandId; attribute float meshId; uniform float uHoverMode;
+        varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vPart; varying vec3 vBary; varying float vHov;
+        void main(){ vUv=uv; vN=normal; vW=position; vPart=partId; vBary=bary;
+          vHov = uHoverMode > 3.5 ? meshId : uHoverMode > 2.5 ? float(gl_VertexID / 3) : uHoverMode > 1.5 ? islandId : partId;
+          gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
       fragmentShader: `
         ${PARTS_FN}
         uniform sampler2D uMap; uniform sampler2D uAO; uniform sampler2D uEdge; uniform int uView; uniform int uLit; uniform bool uWire;
         uniform vec3 uLight; uniform vec3 uCam; uniform float uHover; uniform bool uShowSel; uniform sampler2D uCompare; uniform float uSplit; uniform bool uGray; uniform sampler2D uSel; uniform bool uSelOn;
-        varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vPart; varying vec3 vBary;
+        varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vPart; varying vec3 vBary; varying float vHov;
         void main(){
           vec4 st = partState(vPart);
           if(st.r < 0.5) discard;
@@ -66,14 +68,14 @@ export class Viewport {
           if(uSelOn){ float sv = texture2D(uSel, vUv).r; c = mix(c*0.45 + vec3(0.02,0.05,0.06), c, sv); }
           if(uGray){ float l = dot(c, vec3(0.299,0.587,0.114)); c = vec3(l); }
           if(uShowSel && st.b > 0.5){ c = mix(c, vec3(0.37,0.9,0.85), 0.25); }
-          if(abs(vPart-uHover) < 0.5){ c = mix(c, vec3(0.5,0.95,0.9), 0.3); }
+          if(abs(vHov-uHover) < 0.5){ c = mix(c, vec3(0.5,0.95,0.9), 0.3); }
           if(uWire){ vec3 w = fwidth(vBary); vec3 a = smoothstep(vec3(0.0), w*1.2, vBary); float e = 1.0 - min(min(a.x,a.y),a.z); c = mix(c, vec3(0.0), e*0.55); }
           gl_FragColor = vec4(c, 1.0);
         }`,
       uniforms: {
         uParts: { value: null }, uMap: { value: null }, uAO: { value: null }, uEdge: { value: null }, uView: { value: 0 },
         uLit: { value: 0 }, uWire: { value: false }, uLight: { value: new THREE.Vector3(0.5, 0.8, 0.4).normalize() },
-        uCam: { value: new THREE.Vector3() }, uHover: { value: -1 }, uShowSel: { value: true }, uCompare: { value: null }, uSplit: { value: -1 }, uGray: { value: false }, uSel: { value: null }, uSelOn: { value: false },
+        uCam: { value: new THREE.Vector3() }, uHover: { value: -1 }, uHoverMode: { value: 0 }, uShowSel: { value: true }, uCompare: { value: null }, uSplit: { value: -1 }, uGray: { value: false }, uSel: { value: null }, uSelOn: { value: false },
       },
       side: THREE.DoubleSide,
     });
@@ -130,14 +132,17 @@ export class Viewport {
     if (this.uvHi) this.scene2D.remove(this.uvHi);
     const hp = new Float32Array(n * 3); for (let i = 0; i < n; i++) { hp[i * 3] = uv.getX(i); hp[i * 3 + 1] = uv.getY(i); hp[i * 3 + 2] = 0.0015; }
     const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.BufferAttribute(hp, 3)); hg.setAttribute('partId', geo.attributes.partId.clone());
+    if (geo.attributes.islandId) hg.setAttribute('islandId', geo.attributes.islandId.clone()); else hg.setAttribute('islandId', geo.attributes.partId.clone());
+    if (geo.attributes.meshId) hg.setAttribute('meshId', geo.attributes.meshId.clone()); else hg.setAttribute('meshId', geo.attributes.partId.clone());
     const du = this.displayMat.uniforms;
     this.uvHi = new THREE.Mesh(hg, new THREE.ShaderMaterial({
-      vertexShader: 'attribute float partId; varying float vPart; void main(){ vPart = partId; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `${PARTS_FN} uniform float uHover; uniform bool uShowSel; varying float vPart;
+      vertexShader: `attribute float partId; attribute float islandId; attribute float meshId; uniform float uHoverMode; varying float vPart; varying float vHov;
+        void main(){ vPart = partId; vHov = uHoverMode > 3.5 ? meshId : uHoverMode > 2.5 ? float(gl_VertexID / 3) : uHoverMode > 1.5 ? islandId : partId; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `${PARTS_FN} uniform float uHover; uniform bool uShowSel; varying float vPart; varying float vHov;
         void main(){ vec4 st = partState(vPart); float a = 0.0;
-          if (uShowSel && st.b > 0.5) a = 0.28; if (abs(vPart - uHover) < 0.5) a = max(a, 0.3);
+          if (uShowSel && st.b > 0.5) a = 0.28; if (abs(vHov - uHover) < 0.5) a = max(a, 0.3);
           if (a <= 0.0 || st.r < 0.5) discard; gl_FragColor = vec4(0.37, 0.9, 0.85, a); }`,
-      uniforms: { uParts: du.uParts, uHover: du.uHover, uShowSel: du.uShowSel }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+      uniforms: { uParts: du.uParts, uHover: du.uHover, uHoverMode: du.uHoverMode, uShowSel: du.uShowSel }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
     }));
     this.uvHi.frustumCulled = false; this.scene2D.add(this.uvHi);
     this.frame(); this.fit2D();

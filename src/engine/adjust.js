@@ -5,6 +5,11 @@ import { hexToVec3 } from './generators.js';
 // Adjustment layers: operate on everything below them (inside their group), with mask + opacity.
 // Body: vec3 adj(vec3 c, ivec2 p)  — B(p) fetches the padded base at texel p.
 export const ADJUSTMENTS = {
+  expo: { name: 'Exposição', icon: 'sun', params: [
+    { k: 'expo', t: 'range', v: 0, min: -4, max: 4, step: 0.01, label: 'Exposição (stops)' },
+    { k: 'off', t: 'range', v: 0, min: -0.5, max: 0.5, step: 0.005, label: 'Deslocamento (preto)' },
+    { k: 'gamma', t: 'range', v: 1, min: 0.2, max: 3, step: 0.01, label: 'Gama' }],
+    body: `vec3 x = c*exp2(p_expo) + p_off; return clamp(pow(max(x, vec3(0.0)), vec3(1.0/p_gamma)), 0.0, 1.0);` },
   hsv: { name: 'Matiz / Saturação', icon: 'palette', params: [
     { k: 'hue', t: 'range', v: 0, min: -180, max: 180, step: 1, label: 'Matiz', unit: '°' },
     { k: 'sat', t: 'range', v: 1, min: 0, max: 2, step: 0.01, label: 'Saturação' },
@@ -108,7 +113,7 @@ export const ADJUSTMENTS = {
       col = mix(col, c, p_keep);
       return clamp(col, 0.0, 1.0);` },
 };
-export const ADJ_ORDER = ['pbr', 'hsv', 'levels', 'bc', 'gradmap', 'tint', 'posterize', 'blur', 'sharpen', 'invert'];
+export const ADJ_ORDER = ['pbr', 'expo', 'hsv', 'levels', 'bc', 'gradmap', 'tint', 'posterize', 'blur', 'sharpen', 'invert'];
 
 export function adjDefaults(type) { const o = {}; for (const p of ADJUSTMENTS[type].params) o[p.k] = p.v; return o; }
 
@@ -148,4 +153,29 @@ export function applyAdjParams(mat, type, params) {
     const v = params[p.k] ?? p.v;
     if (p.t === 'color') mat.uniforms['p_' + p.k].value.copy(hexToVec3(v)); else mat.uniforms['p_' + p.k].value = +v;
   }
+}
+
+// ---------- per-layer modifiers ----------
+// Same adjustments, applied to ONE layer's own colour before it is blended (alpha kept). B(p) reads the layer itself.
+export const FX_ORDER = ['expo', 'levels', 'bc', 'hsv', 'tint', 'gradmap', 'posterize', 'sharpen', 'blur', 'invert'];
+const fxCache = {};
+export function fxMaterial(type, gpu) {
+  if (fxCache[type]) return fxCache[type];
+  const a = ADJUSTMENTS[type];
+  const decl = a.params.map((p) => `uniform ${p.t === 'color' ? 'vec3' : 'float'} p_${p.k};`).join('\n');
+  const uniforms = { uBase: { value: null }, uNear: { value: null }, uAmt: { value: 1 } };
+  for (const p of a.params) uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : 0 };
+  const mat = gpu.pass(`
+    ${BLEND}
+    uniform sampler2D uBase; uniform sampler2D uNear; uniform float uAmt;
+    ${decl}
+    vec3 B(ivec2 q){ ivec2 ts = textureSize(uBase, 0); q = clamp(q, ivec2(0), ts-1); vec4 nm = texelFetch(uNear, q, 0); if(nm.b > 0.5){ q += ivec2(floor(nm.rg*255.0+0.5)) - 128; } return texelFetch(uBase, q, 0).rgb; }
+    vec3 adj(vec3 c, ivec2 p){ ${a.body} }
+    void main(){
+      ivec2 p = ivec2(gl_FragCoord.xy);
+      vec4 b = texelFetch(uBase, p, 0);
+      gl_FragColor = vec4(mix(b.rgb, adj(b.rgb, p), uAmt), b.a);
+    }`, uniforms);
+  fxCache[type] = mat;
+  return mat;
 }

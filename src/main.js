@@ -340,9 +340,52 @@ class App {
     if (L.type === 'gen') T.regenerate(C);
     if (L.mask) { T.addMask(C, 1); this.gpu.copy(L.mask, C.mask); }
     if (L.mgen) { C.mgen = structuredClone(L.mgen); T.regenMaskGen(C); }
+    if (L.src) { C.src = T.newSrcRT(); this.gpu.copy(L.src, C.src); C.xf = structuredClone(L.xf); }
+    if (L.fx) C.fx = structuredClone(L.fx);
     return C;
   }
-  disposeLayer(L) { L.content?.dispose(); L.mask?.dispose(); L.mgRT?.dispose(); }
+  disposeLayer(L) { L.content?.dispose(); L.mask?.dispose(); L.mgRT?.dispose(); L.src?.dispose(); }
+
+  // ---------------- texture layer (scale / repeat) and per-layer modifiers ----------------
+  toTextureLayer(L = this.tex.active) {
+    if (!L || L.type !== 'paint' || L.src) return;
+    const T = this.tex; const old = T.toTextureLayer(L); const st = { content: L.content, src: L.src, xf: L.xf };
+    const set = (o) => { L.content = o.content; L.src = o.src; L.xf = o.xf; L.rev++; T.changed(); this.ui.refreshProps(); this.ui.thumbsDirty = true; };
+    this.pushStruct('Escala e repetição', () => set({ content: old, src: null, xf: null }), () => set(st), () => { if (L.content !== old) old.dispose(); if (L.src !== st.src) { st.src.dispose(); st.content.dispose(); } });
+    this.ui.refreshProps(); this.ui.thumbsDirty = true; this.dirtyDoc();
+    toast('Textura com escala e repetição: o que você pintar nesta camada fica por cima dela.', 'ok', 4000);
+  }
+  flattenTexture(L = this.tex.active) {
+    if (!L?.src) return;
+    const T = this.tex; const old = T.flattenTexture(L); const st = { content: L.content, src: null, xf: null };
+    const set = (o) => { L.content = o.content; L.src = o.src; L.xf = o.xf; L.rev++; T.changed(); this.ui.refreshProps(); this.ui.thumbsDirty = true; };
+    this.pushStruct('Fixar textura', () => set(old), () => set(st), () => { if (L.content !== st.content && L.src === old.src) st.content.dispose(); else if (L.src !== old.src) { old.src.dispose(); old.content.dispose(); } });
+    this.ui.refreshProps(); this.ui.thumbsDirty = true; this.dirtyDoc();
+  }
+  // xf change; before given = commit (undo step)
+  setXf(L, patch, before) {
+    L.xf = { ...(L.xf || {}), ...patch }; L.rev++; this.tex.dirty = true; this.ui.thumbsDirty = true;
+    if (before) {
+      const after = structuredClone(L.xf);
+      if (JSON.stringify(before) !== JSON.stringify(after)) this.pushStruct('Escala da textura', () => { L.xf = structuredClone(before); L.rev++; this.tex.changed(); this.ui.refreshProps(); }, () => { L.xf = structuredClone(after); L.rev++; this.tex.changed(); this.ui.refreshProps(); });
+      this.tex.changed(); this.dirtyDoc();
+    }
+  }
+  // fx list change; before given = commit (undo step)
+  setFx(L, fx, before, label = 'Ajuste da camada') {
+    L.fx = fx; L.rev++; this.tex.dirty = true; this.ui.thumbsDirty = true;
+    if (before !== undefined) {
+      const after = structuredClone(L.fx);
+      if (JSON.stringify(before) !== JSON.stringify(after)) this.pushStruct(label, () => { L.fx = structuredClone(before); L.rev++; this.tex.changed(); this.ui.refreshProps(); }, () => { L.fx = structuredClone(after); L.rev++; this.tex.changed(); this.ui.refreshProps(); });
+      this.tex.changed(); this.dirtyDoc();
+    }
+  }
+  // mask painting: X switches between pure white and pure black
+  toggleMaskColor() {
+    this.tex.maskBlack = !this.tex.maskBlack; this.ui.refreshSwatches?.(); this.ui.refreshProps?.();
+    toast(this.tex.maskBlack ? 'Máscara: pintando PRETO (esconde)' : 'Máscara: pintando BRANCO (mostra)', 'info', 1500);
+  }
+  inMaskMode() { const i = this.tex.strokeTargetInfo(); return !!i && (i.target === 'mask' || i.target === 'needmask'); }
 
   duplicateLayer(L = this.tex.active) {
     if (!L) return;
@@ -728,9 +771,12 @@ class App {
     this.dirtyDoc();
   }
   // Fill whole layer/mask (or the selected parts) with the current color through the stroke path (undoable)
-  fillLayer(onlySelection, erase = false) {
+  // raw: ignore the mask's black/white toggle (X), for the explicit "all white / all black" buttons
+  fillLayer(onlySelection, erase = false, raw = false) {
     const info = this.ensureStrokeTarget(); if (!info) return;
+    const mb = this.tex.maskBlack; if (raw) this.tex.maskBlack = false;
     this.tex.beginLiveStroke(new THREE.Vector3(...hex2rgb(this.S.color)), erase);
+    this.tex.maskBlack = mb;
     if (onlySelection && this.anySelected()) this.tex.fillParts(0, 1);
     else this.gpu.fill(this.tex.strokeRT, [1, 1, 1, 1]);
     this.commitStroke(erase ? 'Limpar' : 'Preencher');
@@ -892,7 +938,7 @@ class App {
         const pr = LG.params; this.gdrag = { L: LG, before: { az: pr.az, el: pr.el, dist: pr.dist }, sy: e.clientY, d0: pr.dist ?? 1.6, rad: vp.lightPos(pr).pos.length(), t: 0 };
         return;
       }
-      if (navMode) { nav = { mode: navMode, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, reg, alt: e.altKey && b === 0, size0: this.S.brush.size, hard0: this.S.brush.hardness, flow0: this.S.brush.flow }; return; }
+      if (navMode) { nav = { mode: navMode, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, reg, alt: e.altKey && b === 0, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, size0: this.S.brush.size, hard0: this.S.brush.hardness, flow0: this.S.brush.flow }; return; }
       if (b !== 0 && !(e.pointerType === 'pen' && b === 5)) return;
       if (this.placeMode && reg.kind === '3d') {
         const hit = vp.surfaceHit(reg.x, reg.y); if (!hit) return;
@@ -947,13 +993,17 @@ class App {
         }
         this.stroke.moved = true;
       } else if ((this.S.tool === 'select' || this.S.tool === 'fill' || this.idPick != null) && reg) {
+        if (!!e.altKey !== !!this._alt) this._alt = !!e.altKey;
         this.hoverPick(reg);
       }
     });
     const up = (e) => {
       if (nav) {
         if (nav.alt && Math.hypot(e.clientX - nav.sx, e.clientY - nav.sy) < 4) {
-          if (this.S.tool === 'clone') { const uv = this.uvAt(nav.reg); if (uv) { this.cloneSrc = uv; this.cloneOff = null; toast('Origem do carimbo definida'); } }
+          // Alt+click = only the UV island (the cut of the UV) under the cursor, not the whole part
+          if (this.idPick == null && this.S.tool === 'fill') this.fillAt(nav.reg, 2);
+          else if (this.idPick == null && this.S.tool === 'select') this.selectIslandAt(nav.reg, nav.shift ? 1 : nav.ctrl ? 2 : 0);
+          else if (this.S.tool === 'clone') { const uv = this.uvAt(nav.reg); if (uv) { this.cloneSrc = uv; this.cloneOff = null; toast('Origem do carimbo definida'); } }
           else if (this.S.tool === 'brush' || this.S.tool === 'eraser') this.pickColorAt(nav.reg);
         }
         nav = null; return;
@@ -983,6 +1033,37 @@ class App {
       const hit = vp.pick(reg.x, reg.y); if (!hit) return;
       this.model.parts.forEach((p) => { p.selected = p.id === hit.part; }); this.isolateSelected();
     });
+  }
+
+  // bucket at a point: 0 part, 2 UV island, 3 face, 4 material
+  fillAt(reg, mode) {
+    const hit = this.viewport.pickAt(reg); if (!hit) return;
+    const info = this.ensureStrokeTarget(); if (!info) return;
+    this.tex.beginLiveStroke(this.jitterColor(this.S.color), false);
+    const g = this.model.geometry; const vi = hit.faceRef.a;
+    const id = mode === 0 ? hit.part : mode === 2 ? g.attributes.islandId.getX(vi) : mode === 3 ? Math.floor(vi / 3) : g.attributes.meshId.getX(vi);
+    this.tex.fillParts(id, mode, this.S.restrict && this.anySelected());
+    this.commitStroke(['Preencher peça', '', 'Preencher ilha UV', 'Preencher face', 'Preencher material'][mode] || 'Preencher');
+  }
+  // UV island under the cursor → paint selection. op: 0 new, 1 add, 2 subtract
+  selectIslandAt(reg, op) {
+    const hit = this.viewport.pickAt(reg);
+    if (!hit) { if (op === 0) this.deselect(); return; }
+    const isl = this.model.geometry.attributes.islandId.getX(hit.faceRef.a);
+    const before = this.snapshotSel(); this.selection.island(this.tex, isl, op); this.afterSel(before, 'Selecionar ilha UV');
+    toast(op === 2 ? 'Ilha removida da seleção' : 'Ilha selecionada: só ela recebe tinta · Alt+Shift soma · Ctrl tira · Ctrl+D limpa', 'ok', 2500);
+  }
+  // what the hover highlight follows: 0 part, 2 island, 3 face, 4 material
+  hoverMode() {
+    if (this.idPick != null) return 0;
+    const t = this.S.tool;
+    if (t === 'fill') { if (this._alt) return 2; const m = this.S.fillMode; return m === 1 ? 0 : m; }
+    if (t === 'select') return this._alt || this.S.selMode === 2 ? 2 : 0;
+    return 0;
+  }
+  setAltHeld(on) {
+    if (!!this._alt === on) return; this._alt = on;
+    if (this.model && (this.S.tool === 'fill' || this.S.tool === 'select') && this._hoverReg) this.hoverPick(this._hoverReg, true);
   }
 
   uvAt(reg) {
@@ -1028,13 +1109,7 @@ class App {
     } else if (tool === 'fill') {
       const mode = this.S.fillMode; // 0 part, 2 island, 3 face, 4 material, 1 selection
       if (mode === 1 || (e.shiftKey && this.anySelected())) { if (!this.anySelected()) return toast('Selecione peças primeiro (Q).'); this.fillLayer(true); return; }
-      const hit = vp.pickAt(reg); if (!hit) return;
-      const info = this.ensureStrokeTarget(); if (!info) return;
-      this.tex.beginLiveStroke(this.jitterColor(this.S.color), false);
-      const g = this.model.geometry; const vi = hit.faceRef.a;
-      const id = mode === 0 ? hit.part : mode === 2 ? g.attributes.islandId.getX(vi) : mode === 3 ? Math.floor(vi / 3) : g.attributes.meshId.getX(vi);
-      this.tex.fillParts(id, mode, this.S.restrict && this.anySelected());
-      this.commitStroke(['Preencher peça', '', 'Preencher ilha UV', 'Preencher face', 'Preencher material'][mode] || 'Preencher');
+      this.fillAt(reg, mode);
     } else if (tool === 'particles') {
       if (reg.kind !== '3d') return toast('Partículas funcionam no 3D.');
       if (!this.partStroke) {
@@ -1051,12 +1126,8 @@ class App {
     } else if (tool === 'select') {
       const hit = vp.pickAt(reg);
       if (this.S.selMode === 2) {
-        // select UV islands (the pieces of the UV layout) as a paint selection: Shift adds, Ctrl/Alt removes
-        if (!hit) { if (!e.shiftKey) this.deselect(); return; }
-        const isl = this.model.geometry.attributes.islandId.getX(hit.faceRef.a);
-        const op = e.ctrlKey || e.altKey ? 2 : e.shiftKey ? 1 : 0;
-        const before = this.snapshotSel(); this.selection.island(this.tex, isl, op); this.afterSel(before, 'Selecionar ilha UV');
-        toast(op === 2 ? 'Ilha removida da seleção' : 'Ilha selecionada: só ela recebe tinta · Shift soma · Ctrl tira · Ctrl+D limpa', 'ok', 2500);
+        // select UV islands (the pieces of the UV layout) as a paint selection: Shift adds, Ctrl removes
+        this.selectIslandAt(reg, e.ctrlKey || e.metaKey ? 2 : e.shiftKey ? 1 : 0);
         return;
       }
       this.selectPart(hit ? hit.part : null, e.shiftKey || e.ctrlKey);
@@ -1141,15 +1212,20 @@ class App {
     this.stroke = null;
   }
 
-  hoverPick(reg) {
+  hoverPick(reg, force) {
     if (this._hoverQueued) { this._hoverReg = reg; return; }
     this._hoverQueued = true; this._hoverReg = reg;
     requestAnimationFrame(() => {
       this._hoverQueued = false;
       const hit = this.viewport.pickAt(this._hoverReg);
-      const id = hit ? hit.part : -1;
-      const u = this.viewport.displayMat.uniforms.uHover;
-      if (u.value !== id) { u.value = id; this.viewport.needsRender = true; this.ui.setHoverPart(hit ? this.model.parts[id] : null); }
+      const mode = this.hoverMode(); const g = this.model.geometry;
+      const vi = hit?.faceRef?.a;
+      const id = !hit ? -1 : mode === 2 ? g.attributes.islandId.getX(vi) : mode === 3 ? Math.floor(vi / 3) : mode === 4 ? g.attributes.meshId.getX(vi) : hit.part;
+      const du = this.viewport.displayMat.uniforms; const u = du.uHover;
+      if (force || u.value !== id || du.uHoverMode.value !== mode) {
+        u.value = id; du.uHoverMode.value = mode; this.viewport.needsRender = true;
+        this.ui.setHoverPart(hit ? this.model.parts[hit.part] : null, mode === 2 && hit ? 'ilha UV ' + id : null);
+      }
     });
   }
 
@@ -1218,7 +1294,7 @@ class App {
         case 'j': this.setTool('particles'); break;
         case 't': this.setTool('stamp'); this.ui.setLeftTab('text'); break;
         case 'm': this.S.sym = !this.S.sym; this.ui.refreshTools(); toast(this.S.sym ? 'Simetria X ligada' : 'Simetria desligada'); break;
-        case 'x': if (this.layersHover) this.deleteSelected(); else this.swapColors(); break;
+        case 'x': if (this.layersHover) this.deleteSelected(); else if (this.inMaskMode()) this.toggleMaskColor(); else this.swapColors(); break;
         case 'delete': case 'backspace': e.preventDefault(); this.deleteSelected(); break;
         case '[': if (e.shiftKey) b.hardness = Math.max(0, b.hardness - 0.1); else b.size = Math.max(1, b.size / 1.15); this.ui.refreshBrushValues(); break;
         case ']': if (e.shiftKey) b.hardness = Math.min(1, b.hardness + 0.1); else b.size = Math.min(1200, b.size * 1.15); this.ui.refreshBrushValues(); break;
@@ -1237,7 +1313,13 @@ class App {
         default: return;
       }
     });
-    addEventListener('keyup', (e) => { if (e.key === ' ') this._space(false); });
+    addEventListener('keyup', (e) => {
+      if (e.key === ' ') this._space(false);
+      // Alt alone would focus the browser menu (Windows): keep it for the app
+      if (e.key === 'Alt') { e.preventDefault(); this.setAltHeld(false); }
+    });
+    addEventListener('keydown', (e) => { if (e.key === 'Alt') { e.preventDefault(); this.setAltHeld(true); } });
+    addEventListener('blur', () => this.setAltHeld(false));
   }
 
   // ---------------- selection ----------------

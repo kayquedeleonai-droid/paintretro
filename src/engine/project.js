@@ -42,6 +42,7 @@ export function collectMeta(app) {
       id: L.id, name: L.name, type: L.type, genType: L.genType, adjType: L.adjType, params: L.params, visible: L.visible, opacity: L.opacity, blend: L.blend,
       parent: L.parent ?? null, collapsed: !!L.collapsed, mgen: L.mgen || null, idMask: L.idMask || null,
       content: L.type === 'paint' ? `layers/${L.id}.bin` : null, mask: L.mask ? `layers/${L.id}_mask.bin` : null,
+      src: L.src ? `layers/${L.id}_src.bin` : null, xf: L.xf || null, fx: L.fx?.length ? L.fx : null,
       env: L.envFile ? { name: L.envFile.name, path: `layers/${L.id}_env.bin` } : null,
     })),
   };
@@ -54,7 +55,7 @@ export async function saveProjectZip(app, onProgress) {
   const types = {};
   let i = 0;
   for (const L of app.tex.layers) {
-    for (const key of ['content', 'mask']) {
+    for (const key of ['content', 'mask', 'src']) {
       const e = meta.layers.find((x) => x.id === L.id); const path = e[key]; if (!path) continue;
       const { bytes, dtype } = readRT(app, L[key]); files[path] = [bytes, { level: 4 }]; types[path] = dtype;
     }
@@ -102,6 +103,8 @@ export async function applyProject(app, meta, getLayerBytes, modelBuf, getRaw) {
     idMap.set(e.id, L);
     if (e.content) { const b = await getLayerBytes(e.content); if (b) uploadBytes(app, b.bytes, b.dtype, size, L.content); }
     if (e.mask) { t.addMask(L, 1); const b = await getLayerBytes(e.mask); if (b) uploadBytes(app, b.bytes, b.dtype, size, L.mask); }
+    if (e.src) { const b = await getLayerBytes(e.src); if (b) { L.src = t.newSrcRT(); uploadBytes(app, b.bytes, b.dtype, size, L.src); L.xf = e.xf || null; } }
+    if (e.fx) L.fx = e.fx;
     if (e.env && getRaw) { try { const bytes = await getRaw(e.env.path); if (bytes) { L.envTex = await envFromFile(e.env.name, bytes); L.envName = e.env.name; L.envFile = { name: e.env.name, bytes }; } } catch (err) { console.warn(err); } }
     t.layers.push(L);
   }
@@ -128,9 +131,9 @@ export async function autosave(app) {
   }
   if (app.source) keep.add(`M:${uid}`);
   const dtypes = {};
-  const snapshot = app.tex.layers.map((L) => ({ L, content: L.content, mask: L.mask }));
+  const snapshot = app.tex.layers.map((L) => ({ L, content: L.content, mask: L.mask, src: L.src }));
   for (const { L, ...rts } of snapshot) {
-    for (const key of ['content', 'mask']) {
+    for (const key of ['content', 'mask', 'src']) {
       const e = meta.layers.find((x) => x.id === L.id); if (!e || !e[key] || !rts[key]) continue;
       const k = `L:${uid}:${e[key]}`; keep.add(k);
       const rt = rts[key]; if (!rt.texture || rt._disposed) continue; const sig = rtSig(rt);
