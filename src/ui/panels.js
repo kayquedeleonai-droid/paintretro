@@ -418,6 +418,8 @@ export function buildUI(A) {
     propsEl);
 
   const thumbs = new Map();
+  const nameEditors = new Map();
+  U.renameLayer = (L) => { const ed = nameEditors.get(L.id); if (ed) ed(); };
   U.refreshLayers = () => {
     layersEl.innerHTML = '';
     const T = A.tex;
@@ -440,15 +442,19 @@ export function buildUI(A) {
         maskThumb.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); T.activeId = L.id; T.editMask = true; U.refreshLayers(); maskMenu({ clientX: e.clientX, clientY: e.clientY }, L); });
       }
       const nm = h('div.nm', {}, L.name);
-      nm.addEventListener('dblclick', (e) => {
-        e.stopPropagation(); const inp = h('input', { value: L.name }); nm.innerHTML = ''; nm.append(inp); inp.focus(); inp.select();
-        const done = () => { const v = inp.value.trim(); if (v) L.name = v; U.refreshLayers(); A.dirtyDoc(); };
-        inp.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') inp.blur(); if (ev.key === 'Escape') { inp.value = L.name; inp.blur(); } });
-        inp.addEventListener('blur', done);
-      });
+      const startEdit = () => {
+        const inp = h('input', { value: L.name }); nm.innerHTML = ''; nm.append(inp); inp.focus(); inp.select();
+        inp.addEventListener('click', (ev) => ev.stopPropagation()); inp.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+        const before = L.name;
+        const done = () => { const v = inp.value.trim(); if (v && v !== before) { L.name = v; A.pushStruct('Renomear', () => { L.name = before; U.refreshLayers(); }, () => { L.name = v; U.refreshLayers(); }); A.dirtyDoc(); } U.refreshLayers(); };
+        inp.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') inp.blur(); if (ev.key === 'Escape') { inp.value = before; inp.blur(); } });
+        inp.addEventListener('blur', done, { once: true });
+      };
+      nameEditors.set(L.id, startEdit);
+      nm.addEventListener('dblclick', (e) => { e.stopPropagation(); startEdit(); });
       const blendName = L.type === 'adjust' ? 'Ajuste' : (BLEND_MODES.find((b) => b[1] === L.blend)?.[0] || 'Normal');
       const chev = L.type === 'group' ? h('div.chev', { onclick: (e) => { e.stopPropagation(); L.collapsed = !L.collapsed; U.refreshLayers(); } }, icon(L.collapsed ? 'chevron-right' : 'chevron-down')) : null;
-      const row = h('div.layer' + (on ? '.on' : '') + (L.visible ? '' : '.hid') + (depth === 1 ? '.child' : depth >= 2 ? '.child2' : ''), { draggable: 'true', onclick: () => { T.activeId = L.id; if (!L.mask) T.editMask = false; U.refreshLayers(); } },
+      const row = h('div.layer' + (on ? '.on' : '') + (L.visible ? '' : '.hid') + (depth === 1 ? '.child' : depth >= 2 ? '.child2' : ''), { draggable: 'true', onclick: () => { if (T.activeId === L.id && (L.mask || !T.editMask)) return; T.activeId = L.id; if (!L.mask) T.editMask = false; U.refreshLayers(); }, ondblclick: (e) => { if (!e.target.closest('button, .thumb, .chev')) U.renameLayer(L); } },
         ib(L.visible ? 'eye' : 'eye-off', 'Mostrar/esconder', (e) => { e.stopPropagation(); A.setLayerProp(L, 'visible', !L.visible, L.visible); }, { class: 'sm eye' }),
         chev, thumb, maskThumb,
         h('div.meta', {}, nm, h('div.sub', {}, h('span', {}, blendName), h('span', {}, Math.round(L.opacity * 100) + '%'), on && T.editMask ? h('span', { style: { color: 'var(--acc)' } }, '· máscara') : null)));
@@ -474,6 +480,7 @@ export function buildUI(A) {
     { icon: 'trash-2', label: 'Apagar máscara', key: 'X', run: () => A.removeMask(L) },
   ]);
   const layerMenu = (anchor, L) => menu(anchor, [
+    { icon: 'pencil', label: 'Renomear (duplo clique)', run: () => U.renameLayer(L) },
     { icon: 'copy', label: 'Duplicar', run: () => A.duplicateLayer(L) },
     { icon: 'folder-plus', label: 'Colocar num grupo novo', run: () => A.addGroup(true) },
     ...(L.parent != null ? [{ icon: 'folder-output', label: 'Tirar do grupo', run: () => A.ungroupLayer(L) }] : []),

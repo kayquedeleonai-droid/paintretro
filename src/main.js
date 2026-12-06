@@ -1103,7 +1103,7 @@ class App {
       const k = e.key.toLowerCase(); const mod = e.ctrlKey || e.metaKey;
       if (this.forge?.el && this.forge.el.style.display !== 'none') return;
       if (k === ' ') { this._space(true); e.preventDefault(); return; }
-      if (e.key === 'F2') { e.preventDefault(); this.openForge(); return; }
+      if (e.key === 'F2') { e.preventDefault(); if (this.layersHover && this.tex?.active) this.ui.renameLayer(this.tex.active); else this.openForge(); return; }
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
       if (mod && k === 'y') { e.preventDefault(); this.redo(); return; }
       if (mod && k === 'd') { e.preventDefault(); this.deselect(); return; }
