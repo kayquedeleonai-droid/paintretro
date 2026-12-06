@@ -38,7 +38,7 @@ export function collectMeta(app) {
     hp: t.hpInfo && t.hpMap ? { ...t.hpInfo, path: 'bake/hp.bin' } : null,
     layers: t.layers.map((L) => ({
       id: L.id, name: L.name, type: L.type, genType: L.genType, adjType: L.adjType, params: L.params, visible: L.visible, opacity: L.opacity, blend: L.blend,
-      parent: L.parent ?? null, collapsed: !!L.collapsed,
+      parent: L.parent ?? null, collapsed: !!L.collapsed, mgen: L.mgen || null,
       content: L.type === 'paint' ? `layers/${L.id}.bin` : null, mask: L.mask ? `layers/${L.id}_mask.bin` : null,
       env: L.envFile ? { name: L.envFile.name, path: `layers/${L.id}_env.bin` } : null,
     })),
@@ -92,7 +92,7 @@ export async function applyProject(app, meta, getLayerBytes, modelBuf, getRaw) {
   const idMap = new Map();
   for (const e of meta.layers) {
     const L = t.createLayer(e.type, e.genType, { name: e.name, params: e.params, opacity: e.opacity, blend: e.blend, adjType: e.adjType, noRegen: true });
-    L.visible = e.visible; L.collapsed = !!e.collapsed; L._oldParent = e.parent;
+    L.visible = e.visible; L.collapsed = !!e.collapsed; L._oldParent = e.parent; L.mgen = e.mgen || null;
     idMap.set(e.id, L);
     if (e.content) { const b = await getLayerBytes(e.content); if (b) uploadBytes(app, b.bytes, b.dtype, size, L.content); }
     if (e.mask) { t.addMask(L, 1); const b = await getLayerBytes(e.mask); if (b) uploadBytes(app, b.bytes, b.dtype, size, L.mask); }
@@ -100,7 +100,7 @@ export async function applyProject(app, meta, getLayerBytes, modelBuf, getRaw) {
     t.layers.push(L);
   }
   for (const L of t.layers) { if (L._oldParent != null) L.parent = idMap.get(L._oldParent)?.id ?? null; delete L._oldParent; }
-  for (const L of t.layers) if (L.type === 'gen') t.regenerate(L);
+  for (const L of t.layers) { if (L.type === 'gen') t.regenerate(L); if (L.mgen) t.regenMaskGen(L); }
   t.activeId = idMap.get(meta.activeId)?.id ?? t.layers[t.layers.length - 1]?.id ?? null;
   if (meta.brush) { app.S.brush = { ...app.S.brush, ...meta.brush }; app.brushChanged(); }
   if (meta.color) app.S.color = meta.color;
@@ -122,11 +122,12 @@ export async function autosave(app) {
   }
   if (app.source) keep.add(`M:${uid}`);
   const dtypes = {};
-  for (const L of app.tex.layers) {
+  const snapshot = app.tex.layers.map((L) => ({ L, content: L.content, mask: L.mask }));
+  for (const { L, ...rts } of snapshot) {
     for (const key of ['content', 'mask']) {
-      const e = meta.layers.find((x) => x.id === L.id); if (!e[key]) continue;
+      const e = meta.layers.find((x) => x.id === L.id); if (!e || !e[key] || !rts[key]) continue;
       const k = `L:${uid}:${e[key]}`; keep.add(k);
-      const rt = L[key]; const sig = rtSig(rt);
+      const rt = rts[key]; if (!rt.texture || rt._disposed) continue; const sig = rtSig(rt);
       L._saved = L._saved || {};
       if (L._saved[key] === sig) { dtypes[e[key]] = L._savedType?.[key] || 'u8'; continue; }
       const { bytes, dtype } = readRT(app, rt);

@@ -2,7 +2,7 @@ import { h, icon, ib, slider, select, seg, toggle, popover, menu, modal, toast, 
 import { ColorPicker, miniPicker } from './color.js';
 import { curveEditor, CURVE_PRESETS } from './curve.js';
 import { BRUSH_PRESETS, brushPreview, registerCustomAlpha } from '../engine/brushes.js';
-import { GENERATORS, GEN_ORDER } from '../engine/generators.js';
+import { GENERATORS, GEN_ORDER, MASK_ORDER, EDGE_PARAMS, EDGE_GENS, defaultParams } from '../engine/generators.js';
 import { BLEND_MODES } from '../engine/glsl.js';
 import { ENV_PRESETS } from '../engine/env.js';
 import { ADJUSTMENTS, ADJ_ORDER } from '../engine/adjust.js';
@@ -436,6 +436,42 @@ export function buildUI(A) {
     }
   };
 
+  // Generic parameter controls. set(k, v, before?) — before given on commit.
+  const paramControls = (defs, obj, set) => defs.map((p) => {
+    if (p.t === 'color') {
+      const sw = h('div.s', { style: { background: obj[p.k] } }); const val = h('span.v', {}, obj[p.k]);
+      const btn = h('div.colorbtn', {}, h('span.l', {}, p.label), val, sw);
+      btn.addEventListener('click', () => { const before = obj[p.k]; const pop = popover(btn, h('div', {}, miniPicker(obj[p.k], (v) => { set(p.k, v); sw.style.background = v; val.textContent = v; })));
+        const obs = new MutationObserver(() => { if (!pop.isConnected) { obs.disconnect(); if (obj[p.k] !== before) set(p.k, obj[p.k], before); } }); obs.observe(document.body, { childList: true }); });
+      return btn;
+    }
+    if (p.t === 'select') return h('div.row', {}, h('span.lbl', {}, p.label), select(p.options.map((o, i) => [o, i]), obj[p.k] ?? p.v, (v) => set(p.k, v, obj[p.k])));
+    if (p.t === 'seed') { const sl = slider({ label: p.label, icon: 'dice-5', min: 0, max: 999, step: 1, value: obj[p.k] ?? p.v, onInput: (v) => set(p.k, v), onCommit: (v, b) => set(p.k, v, b) });
+      return h('div.row', {}, h('div.grow', {}, sl), ib('shuffle', 'Semente aleatória', () => { const b = obj[p.k]; const v = Math.floor(Math.random() * 999); set(p.k, v, b); sl.set(v); }, { class: 'sm' })); }
+    if (p.t === 'range') return slider({ label: p.label, min: p.min, max: p.max, step: p.step, value: obj[p.k] ?? p.v, unit: p.unit || '', onInput: (v) => set(p.k, v), onCommit: (v, b) => set(p.k, v, b) });
+    return null;
+  });
+
+  const smartMaskSection = (L) => {
+    const sec = h('div.sec', {}, h('div.sec-h', {}, icon('wand-sparkles'), 'Máscara inteligente'));
+    const maskOpts = MASK_ORDER.map((k) => [GENERATORS[k].name + (GENERATORS[k].mask ? '' : ' (gerador)'), k]);
+    if (!L.mgen) {
+      sec.append(h('div.hint', { style: { marginBottom: '8px' } }, 'Um gerador decide onde esta camada aparece (quinas, cavidades, direção, altura, escorrido…). Combina com o que você pintar na máscara.'),
+        h('div.row', {}, h('span.lbl', {}, 'Usar'), select([['Escolher…', ''], ...maskOpts], '', (v) => { if (v) A.setMG(L, { type: v, params: defaultParams(v), mode: 0 }, null); })));
+      return sec;
+    }
+    const g = GENERATORS[L.mgen.type];
+    sec.append(
+      h('div.row', {}, h('span.lbl', {}, 'Gerador'), select(maskOpts, L.mgen.type, (v) => A.setMG(L, { type: v, params: defaultParams(v), mode: L.mgen.mode }, structuredClone(L.mgen)))),
+      h('div.field', {}, h('label', {}, 'Combinar com a máscara pintada'), seg([['Multiplicar', 0], ['Somar', 1], ['Só gerador', 2], ['Intensidade', 3]], L.mgen.mode || 0, (v) => A.setMGMode(L, v))),
+      (L.mgen.mode || 0) === 3 ? h('div.hint', { style: { marginBottom: '8px' } }, 'Pincel de intensidade: pinte na máscara para ter MAIS efeito, borracha para MENOS. Cinza = normal.') : null,
+      ...paramControls(g.params, L.mgen.params, (k, v, b) => A.setMGParam(L, k, v, b)),
+      h('div.sec-h', { style: { marginTop: '10px' } }, icon('brush'), 'Estilo da borda'),
+      ...paramControls(EDGE_PARAMS, L.mgen.params, (k, v, b) => A.setMGParam(L, k, v, b)),
+      h('button.chip', { style: { marginTop: '8px' }, onclick: () => A.setMG(L, null, structuredClone(L.mgen)) }, icon('x'), 'Remover máscara inteligente'));
+    return sec;
+  };
+
   U.refreshProps = () => {
     propsEl.innerHTML = '';
     const L = A.tex.active;
@@ -488,6 +524,9 @@ export function buildUI(A) {
       }
       if (g.actions) ps.append(h('div.chips', { style: { marginTop: '8px' } }, g.actions.map((ac) => h('button.chip', { onclick: () => A.genAction(L, ac.id) }, icon(ac.icon), ac.label))));
       propsEl.append(ps);
+      if (L.type === 'gen' && EDGE_GENS.has(L.genType)) propsEl.append(h('div.sec', {}, h('div.sec-h', {}, icon('brush'), 'Estilo da borda'),
+        h('div.hint', { style: { marginBottom: '8px' } }, 'Procedural = borda gerada. Pinceladas/Lascas/Cerdas = borda com cara de pintada à mão.'),
+        ...paramControls(EDGE_PARAMS, L.params, (k, v, b) => A.setParam(L, k, v, b))));
     } else {
       propsEl.append(h('div.sec', {}, h('div.sec-h', {}, icon('wand'), 'Ações'),
         h('div.chips', {},
@@ -495,6 +534,7 @@ export function buildUI(A) {
           h('button.chip', { onclick: () => A.fillLayer(true) }, icon('scan-eye'), 'Preencher seleção'),
           h('button.chip', { onclick: () => A.fillLayer(false, true) }, icon('eraser'), 'Limpar'))));
     }
+    propsEl.append(smartMaskSection(L));
   };
 
   // ================= STATUS =================

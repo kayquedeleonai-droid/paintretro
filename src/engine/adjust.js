@@ -51,19 +51,20 @@ export const ADJ_ORDER = ['hsv', 'levels', 'bc', 'gradmap', 'tint', 'posterize',
 export function adjDefaults(type) { const o = {}; for (const p of ADJUSTMENTS[type].params) o[p.k] = p.v; return o; }
 
 const cache = {};
-export function adjustMaterial(type, gpu, STROKE) {
+export function adjustMaterial(type, gpu, STROKE, MG) {
   if (cache[type]) return cache[type];
   const a = ADJUSTMENTS[type];
   const decl = a.params.map((p) => `uniform ${p.t === 'color' ? 'vec3' : 'float'} p_${p.k};`).join('\n');
   const uniforms = {
     uBase: { value: null }, uMask: { value: null }, uHasMask: { value: false }, uOpacity: { value: 1 }, uNear: { value: null },
-    uLive: { value: false }, ...STROKE.uniforms(),
+    uLive: { value: false }, ...STROKE.uniforms(), ...MG.uniforms(),
   };
   for (const p of a.params) uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : 0 };
   const mat = gpu.pass(`
     ${BLEND}
     uniform sampler2D uBase; uniform sampler2D uMask; uniform bool uHasMask; uniform float uOpacity; uniform sampler2D uNear; uniform bool uLive;
     ${STROKE.glsl}
+    ${MG.glsl}
     ${decl}
     vec3 B(ivec2 q){ ivec2 ts = textureSize(uBase, 0); q = clamp(q, ivec2(0), ts-1); vec4 nm = texelFetch(uNear, q, 0); if(nm.b > 0.5){ q += ivec2(floor(nm.rg*255.0+0.5)) - 128; } return texelFetch(uBase, q, 0).rgb; }
     vec3 adj(vec3 c, ivec2 p){ ${a.body} }
@@ -72,6 +73,7 @@ export function adjustMaterial(type, gpu, STROKE) {
       vec3 b = texelFetch(uBase, p, 0).rgb;
       float m = uHasMask ? texelFetch(uMask, p, 0).r : 1.0;
       if(uLive){ vec4 L = vec4(0.0); applyStroke(L, m, p); }
+      m = applyMG(m, p);
       gl_FragColor = vec4(mix(b, adj(b, p), m*uOpacity), 1.0);
     }`, uniforms);
   cache[type] = mat;

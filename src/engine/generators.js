@@ -110,7 +110,7 @@ export const GENERATORS = {
     ],
     body: `
       float n = fbm(P*p_scale + SEED, 5);
-      float c = E.r + n*p_rough*p_width*0.6;
+      float c = E.r + n*p_rough*p_width*0.6 + edgeBreak()*p_width*0.6;
       float th = 1.0 - p_width;
       float band = mix(0.25, 0.012, p_sharp) * max(p_width, 0.05);
       float m = smoothstep(th, th + band, c) * step(0.001, p_width);
@@ -128,13 +128,16 @@ export const GENERATORS = {
       { k: 'amount', t: 'range', v: 0.4, min: 0, max: 1, step: 0.01, label: 'Quantidade' },
       { k: 'scale', t: 'range', v: 3, min: 0.5, max: 30, step: 0.1, label: 'Escala' },
       { k: 'drips', t: 'range', v: 0.6, min: 0, max: 2, step: 0.01, label: 'Escorrido' },
+      { k: 'gaz', t: 'range', v: 0, min: -180, max: 180, step: 1, label: 'Direção da gravidade', unit: '°' },
+      { k: 'gel', t: 'range', v: 90, min: 0, max: 90, step: 1, label: 'Inclinação (90 = reto p/ baixo)', unit: '°' },
       { k: 'cav', t: 'range', v: 0.6, min: 0, max: 2, step: 0.01, label: 'Nas cavidades' },
       { k: 'edges', t: 'range', v: 0.4, min: 0, max: 2, step: 0.01, label: 'Nas bordas' },
       { k: 'seed', t: 'seed', v: 7, label: 'Semente' },
     ],
     body: `
       float n = fbm01(P*p_scale + SEED, 6);
-      float drip = fbm01(vec3(P.x*p_scale*4.0, P.y*p_scale*0.3, P.z*p_scale*4.0) + SEED*1.7, 4);
+      vec3 Gd = -dirFromAngles(p_gaz, p_gel); vec3 Ga = normalize(cross(Gd, vec3(0.31,0.17,0.93))); vec3 Gb = cross(Gd, Ga);
+      float drip = fbm01(vec3(dot(P,Ga)*p_scale*4.0, dot(P,Gd)*p_scale*0.3, dot(P,Gb)*p_scale*4.0) + SEED*1.7, 4);
       float s = n + (E.g + (1.0-AO))*p_cav*0.4 + E.r*p_edges*0.4 + (drip-0.5)*p_drips*0.7;
       float m = levels(s, 1.0 - p_amount*0.9, 7.0);
       float v = fbm01(P*p_scale*5.0 + SEED + 11.0, 4);
@@ -272,7 +275,7 @@ export const GENERATORS = {
       { k: 'seed', t: 'seed', v: 8, label: 'Semente' },
     ],
     body: `
-      float n = fbm01(P*p_scale + SEED, 5) + E.r*p_edges*0.35 + (1.0-AO)*0.15;
+      float n = fbm01(P*p_scale + SEED, 5) + E.r*p_edges*0.35 + (1.0-AO)*0.15 + edgeBreak()*0.25;
       float th = 1.0 - p_amount*0.8;
       float m = smoothstep(th, th + 0.008, n);
       float ring = smoothstep(th - 0.035, th, n) * (1.0 - m);
@@ -310,7 +313,7 @@ export const GENERATORS = {
       { k: 'seed', t: 'seed', v: 1, label: 'Semente' },
     ],
     body: `
-      float up = N.y + (fbm01(P*p_scale + SEED, 4)-0.5)*0.4;
+      float up = N.y + (fbm01(P*p_scale + SEED, 4)-0.5)*0.4 + edgeBreak()*0.3;
       float th = 1.0 - p_amount*1.6;
       float m = smoothstep(th, th + p_soft, up);
       vec3 col = mix(p_c2, p_c1, smoothstep(th, th + 0.3, up) * mix(0.6, 1.0, AO));
@@ -355,7 +358,7 @@ export const GENERATORS = {
       float heat = p_all;
       float nz = (fbm(P*p_scale + SEED, 5))*p_noise*0.5;
       for(int i=0;i<16;i++){ if(float(i) >= p_ptsN) break; vec4 o = p_pts[i]; float d = length(P - o.xyz) / (o.w*p_radius*2.0 + 1e-4); heat = max(heat, 1.0 - d); }
-      heat += nz + (1.0-AO)*0.1;
+      heat += nz + (1.0-AO)*0.1 + edgeBreak()*0.2;
       float charM = smoothstep(0.55, 0.6, heat);
       float brownM = smoothstep(0.3, 0.38, heat);
       float edge = smoothstep(0.26, 0.33, heat) * (1.0 - smoothstep(0.36, 0.45, heat));
@@ -402,6 +405,143 @@ export const GENERATORS = {
       vec3 col = mix(p_shadow, p_light, ld);
       col = mix(col, p_shadow, clamp(cav, 0.0, 1.0)); col = mix(col, p_light, clamp(edge, 0.0, 1.0));
       return vec4(col, 1.0);`,
+  },
+  m_edges: {
+    name: 'Quinas', icon: 'square-dashed', mask: true,
+    params: [
+      { k: 'amount', t: 'range', v: 0.25, min: 0, max: 1, step: 0.01, label: 'Quantidade' },
+      { k: 'contrast', t: 'range', v: 4, min: 0.5, max: 30, step: 0.1, label: 'Dureza' },
+      { k: 'invert', t: 'select', v: 0, options: ['Normal', 'Invertida'], label: 'Inverter' },
+      { k: 'break', t: 'range', v: 0.4, min: 0, max: 2, step: 0.01, label: 'Irregularidade' },
+      { k: 'scale', t: 'range', v: 8, min: 1, max: 60, step: 0.1, label: 'Escala' },
+      { k: 'seed', t: 'seed', v: 1, label: 'Semente' },
+    ],
+    body: `
+      float raw = E.r + (fbm(P*p_scale + SEED, 4))*p_break*0.5;
+      if(p_invert > 0.5) raw = 1.0 - raw;
+      float m = levels(raw, 1.0 - p_amount, p_contrast);
+      return vec4(m, raw, 0.0, 1.0);`,
+  },
+  m_cavity: {
+    name: 'Cavidades', icon: 'circle-dot', mask: true,
+    params: [
+      { k: 'amount', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Quantidade' },
+      { k: 'contrast', t: 'range', v: 4, min: 0.5, max: 30, step: 0.1, label: 'Dureza' },
+      { k: 'invert', t: 'select', v: 0, options: ['Normal', 'Invertida'], label: 'Inverter' },
+      { k: 'break', t: 'range', v: 0.3, min: 0, max: 2, step: 0.01, label: 'Irregularidade' },
+      { k: 'scale', t: 'range', v: 6, min: 1, max: 60, step: 0.1, label: 'Escala' },
+      { k: 'seed', t: 'seed', v: 1, label: 'Semente' },
+    ],
+    body: `
+      float raw = clamp(E.g*0.7 + (1.0-AO)*0.7, 0.0, 1.0) + fbm(P*p_scale + SEED, 4)*p_break*0.4;
+      if(p_invert > 0.5) raw = 1.0 - raw;
+      float m = levels(raw, 1.0 - p_amount, p_contrast);
+      return vec4(m, raw, 0.0, 1.0);`,
+  },
+  m_ao: {
+    name: 'Oclusão', icon: 'moon', mask: true,
+    params: [
+      { k: 'amount', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Quantidade' },
+      { k: 'contrast', t: 'range', v: 4, min: 0.5, max: 30, step: 0.1, label: 'Dureza' },
+      { k: 'invert', t: 'select', v: 0, options: ['Normal', 'Invertida'], label: 'Inverter' },
+      
+      { k: 'seed', t: 'seed', v: 1, label: 'Semente' },
+    ],
+    body: `
+      float raw = 1.0 - AO;
+      if(p_invert > 0.5) raw = 1.0 - raw;
+      float m = levels(raw, 1.0 - p_amount, p_contrast);
+      return vec4(m, raw, 0.0, 1.0);`,
+  },
+  m_dir: {
+    name: 'Direção (virado para…)', icon: 'compass', mask: true,
+    params: [
+      { k: 'amount', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Quantidade' },
+      { k: 'contrast', t: 'range', v: 4, min: 0.5, max: 30, step: 0.1, label: 'Dureza' },
+      { k: 'invert', t: 'select', v: 0, options: ['Normal', 'Invertida'], label: 'Inverter' },
+      { k: 'az', t: 'range', v: 0, min: -180, max: 180, step: 1, label: 'Direção', unit: '°' },
+      { k: 'el', t: 'range', v: 90, min: -90, max: 90, step: 1, label: 'Altura (90 = cima, -90 = baixo)', unit: '°' },
+      { k: 'break', t: 'range', v: 0.2, min: 0, max: 2, step: 0.01, label: 'Irregularidade' },
+      { k: 'scale', t: 'range', v: 5, min: 1, max: 60, step: 0.1, label: 'Escala' },
+      { k: 'seed', t: 'seed', v: 1, label: 'Semente' },
+    ],
+    body: `
+      vec3 D = dirFromAngles(p_az, p_el); float raw = dot(N, D)*0.5 + 0.5 + fbm(P*p_scale + SEED, 4)*p_break*0.3;
+      if(p_invert > 0.5) raw = 1.0 - raw;
+      float m = levels(raw, 1.0 - p_amount, p_contrast);
+      return vec4(m, raw, 0.0, 1.0);`,
+  },
+  m_height: {
+    name: 'Altura no modelo', icon: 'arrow-up-from-line', mask: true,
+    params: [
+      { k: 'amount', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Quantidade' },
+      { k: 'contrast', t: 'range', v: 4, min: 0.5, max: 30, step: 0.1, label: 'Dureza' },
+      { k: 'invert', t: 'select', v: 0, options: ['Normal', 'Invertida'], label: 'Inverter' },
+      { k: 'axis', t: 'select', v: 0, options: ['Vertical (Y)', 'Lateral (X)', 'Profundidade (Z)'], label: 'Eixo' },
+      { k: 'offset', t: 'range', v: 0, min: -1, max: 1, step: 0.01, label: 'Deslocar' },
+      { k: 'break', t: 'range', v: 0.2, min: 0, max: 2, step: 0.01, label: 'Irregularidade' },
+      { k: 'scale', t: 'range', v: 5, min: 1, max: 60, step: 0.1, label: 'Escala' },
+      { k: 'seed', t: 'seed', v: 1, label: 'Semente' },
+    ],
+    body: `
+      float h = p_axis < 0.5 ? P.y : p_axis < 1.5 ? P.x : P.z; float raw = clamp(h*0.5 + 0.5 + p_offset, 0.0, 1.0) + fbm(P*p_scale + SEED, 4)*p_break*0.3;
+      if(p_invert > 0.5) raw = 1.0 - raw;
+      float m = levels(raw, 1.0 - p_amount, p_contrast);
+      return vec4(m, raw, 0.0, 1.0);`,
+  },
+  m_streak: {
+    name: 'Escorrido (gravidade)', icon: 'droplets', mask: true,
+    params: [
+      { k: 'amount', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Quantidade' },
+      { k: 'contrast', t: 'range', v: 4, min: 0.5, max: 30, step: 0.1, label: 'Dureza' },
+      { k: 'invert', t: 'select', v: 0, options: ['Normal', 'Invertida'], label: 'Inverter' },
+      { k: 'az', t: 'range', v: 0, min: -180, max: 180, step: 1, label: 'Direção da gravidade', unit: '°' },
+      { k: 'el', t: 'range', v: 90, min: -90, max: 90, step: 1, label: 'Inclinação (90 = cai reto)', unit: '°' },
+      { k: 'scale', t: 'range', v: 3, min: 0.5, max: 30, step: 0.1, label: 'Escala' },
+      { k: 'src', t: 'range', v: 1, min: 0, max: 3, step: 0.01, label: 'Nasce em cavidades' },
+      { k: 'seed', t: 'seed', v: 1, label: 'Semente' },
+    ],
+    body: `
+      vec3 G = -dirFromAngles(p_az, p_el); vec3 sd = normalize(cross(G, N) + 1e-4); float along = dot(P, G); float across = dot(P, sd);
+      float vert = 1.0 - abs(dot(N, G));
+      float st = fbm01(vec3(across*p_scale*6.0, along*p_scale*0.35, SEED.x), 4);
+      float src = clamp(E.g*0.6 + (1.0-AO)*0.6 + E.r*0.3, 0.0, 1.0);
+      float raw = st*vert*(0.6 + src*p_src);
+      if(p_invert > 0.5) raw = 1.0 - raw;
+      float m = levels(raw, 1.0 - p_amount, p_contrast);
+      return vec4(m, raw, 0.0, 1.0);`,
+  },
+  m_noise: {
+    name: 'Ruído', icon: 'cloud-fog', mask: true,
+    params: [
+      { k: 'amount', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Quantidade' },
+      { k: 'contrast', t: 'range', v: 4, min: 0.5, max: 30, step: 0.1, label: 'Dureza' },
+      { k: 'invert', t: 'select', v: 0, options: ['Normal', 'Invertida'], label: 'Inverter' },
+      { k: 'type', t: 'select', v: 0, options: ['Nuvem', 'Manchas', 'Riscos'], label: 'Tipo' },
+      { k: 'scale', t: 'range', v: 5, min: 0.5, max: 60, step: 0.1, label: 'Escala' },
+      { k: 'seed', t: 'seed', v: 1, label: 'Semente' },
+    ],
+    body: `
+      float raw = p_type < 0.5 ? fbm01(P*p_scale + SEED, 5) : p_type < 1.5 ? 1.0 - voronoi(P*p_scale + SEED).x : scratchField(P*p_scale + SEED, 0.4, 0.04, 0.6);
+      if(p_invert > 0.5) raw = 1.0 - raw;
+      float m = levels(raw, 1.0 - p_amount, p_contrast);
+      return vec4(m, raw, 0.0, 1.0);`,
+  },
+  m_hp: {
+    name: 'Relevo do high-poly', icon: 'mountain', mask: true,
+    params: [
+      { k: 'amount', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Quantidade' },
+      { k: 'contrast', t: 'range', v: 4, min: 0.5, max: 30, step: 0.1, label: 'Dureza' },
+      { k: 'invert', t: 'select', v: 0, options: ['Normal', 'Invertida'], label: 'Inverter' },
+      { k: 'what', t: 'select', v: 0, options: ['Cavidades', 'Quinas', 'Altura'], label: 'Usar' },
+      { k: 'seed', t: 'seed', v: 1, label: 'Semente' },
+    ],
+    body: `
+      vec4 hp = texture2D(uHP, vUv); vec3 Nd = normalize(hp.rgb*2.0-1.0); float cav = clamp((0.5 - hp.a)*4.0, 0.0, 1.0); float ed = clamp(length(fwidth(Nd))*6.0, 0.0, 1.0)*step(0.5, hp.a);
+      float raw = p_what < 0.5 ? cav : p_what < 1.5 ? ed : clamp(hp.a, 0.0, 1.0);
+      if(p_invert > 0.5) raw = 1.0 - raw;
+      float m = levels(raw, 1.0 - p_amount, p_contrast);
+      return vec4(m, raw, 0.0, 1.0);`,
   },
   dust: {
     name: 'Poeira', icon: 'wind', blend: 0, opacity: 0.8,
@@ -499,11 +639,21 @@ export const GENERATORS = {
   },
 };
 
+// Edge style shared by every generator (used through levels()): procedural or painted-looking edges.
+export const EDGE_PARAMS = [
+  { k: 'xes', t: 'select', v: 0, options: ['Procedural', 'Pinceladas', 'Lascas', 'Cerdas'], label: 'Estilo da borda' },
+  { k: 'xea', t: 'range', v: 0.6, min: 0, max: 2, step: 0.01, label: 'Força' },
+  { k: 'xesc', t: 'range', v: 6, min: 0.5, max: 40, step: 0.1, label: 'Escala' },
+  { k: 'xeang', t: 'range', v: 30, min: -90, max: 90, step: 1, label: 'Ângulo da pincelada', unit: '°' },
+];
+export const EDGE_GENS = new Set(['dirt', 'rust', 'dust', 'moss', 'grunge', 'edgewear', 'peel', 'snow', 'burn']);
+
+export const MASK_ORDER = ['m_edges', 'm_cavity', 'm_ao', 'm_dir', 'm_height', 'm_streak', 'm_noise', 'm_hp', 'dirt', 'rust', 'dust', 'edgewear', 'grunge', 'scratches', 'moss', 'snow', 'peel', 'burn'];
 export const GEN_ORDER = ['hpdetail', 'light', 'hdr', 'metal', 'burn', 'peel', 'camo', 'wood', 'fabric', 'moss', 'snow', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
 
 export function defaultParams(type) {
   const g = GENERATORS[type]; const o = {};
-  for (const p of [...g.params, ...(g.extra || [])]) o[p.k] = Array.isArray(p.v) ? structuredClone(p.v) : p.v;
+  for (const p of [...g.params, ...(g.extra || []), ...EDGE_PARAMS]) o[p.k] = Array.isArray(p.v) ? structuredClone(p.v) : p.v;
   return o;
 }
 
@@ -513,10 +663,11 @@ export function hexToVec3(hex) {
 }
 
 const cache = {};
-export function generatorMaterial(type) {
-  if (cache[type]) return cache[type];
+export function generatorMaterial(type, asMask = false) {
+  const ck = type + (asMask ? ':m' : '');
+  if (cache[ck]) return cache[ck];
   const g = GENERATORS[type];
-  const all = [...g.params, ...(g.extra || [])];
+  const all = [...g.params, ...(g.extra || []), ...EDGE_PARAMS];
   const decl = all.map((p) => p.t === 'points' ? `uniform vec4 p_${p.k}[16]; uniform float p_${p.k}N;` : `uniform ${p.t === 'color' ? 'vec3' : p.t === 'env' ? 'sampler2D' : 'float'} p_${p.k};`).join('\n');
   const uniforms = { uAO: { value: null }, uEdge: { value: null }, uTile: { value: false }, uHP: { value: null } };
   for (const p of all) { if (p.t === 'points') { uniforms['p_' + p.k] = { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }; uniforms['p_' + p.k + 'N'] = { value: 0 }; } else uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : p.t === 'env' ? null : 0 }; }
@@ -528,7 +679,20 @@ export function generatorMaterial(type) {
       varying vec3 vPos; varying vec3 vNrm; varying vec2 vUv;
       ${NOISE}
       vec3 P; vec3 N; vec2 UV; float AO; vec4 E; vec3 SEED;
-      float levels(float x, float t, float c){ return clamp((x-t)*c+0.5, 0.0, 1.0); }
+      float edgeBreak(){
+        if(p_xes < 0.5) return 0.0;
+        vec3 q = P*p_xesc + SEED*0.3;
+        float a = radians(p_xeang);
+        if(p_xes < 1.5){
+          vec3 d = normalize(vec3(cos(a), sin(a), 0.35)); vec3 u = normalize(cross(d, vec3(0.0,0.0,1.0)) + 1e-4); vec3 w = cross(d, u);
+          return fbm(vec3(dot(q,d)*0.12, dot(q,u)*2.2, dot(q,w)*2.2), 4) * p_xea;
+        } else if(p_xes < 2.5){
+          vec2 v = voronoi(q*1.4); return ((v.y - 0.5)*1.1 + (v.x - 0.35)*0.4) * p_xea;
+        }
+        vec3 d = normalize(vec3(cos(a), sin(a), 0.15)); vec3 u = normalize(cross(d, vec3(0.0,0.0,1.0)) + 1e-4);
+        return (snoise(vec3(dot(q,d)*0.25, dot(q,u)*22.0, q.z*22.0))*0.6 + fbm(q*0.5, 2)*0.4) * p_xea;
+      }
+      float levels(float x, float t, float c){ x += edgeBreak()*0.45; return clamp((x-t)*c+0.5, 0.0, 1.0); }
       vec3 dirFromAngles(float az, float el){ az=radians(az); el=radians(el); return normalize(vec3(cos(el)*sin(az), sin(el), cos(el)*cos(az))); }
       float post(float x, float s){ return s > 1.5 ? floor(clamp(x,0.0,1.0)*(s-0.0001))/(s-1.0) : x; }
       vec4 gen(){ ${g.body} }
@@ -542,17 +706,18 @@ export function generatorMaterial(type) {
           P = P0; vec4 a = gen(); P = P0 - vec3(2.0,0.0,0.0); vec4 b = gen(); P = P0 - vec3(0.0,2.0,0.0); vec4 cc = gen(); P = P0 - vec3(2.0,2.0,0.0); vec4 d = gen();
           c = a*(1.0-u)*(1.0-v) + b*u*(1.0-v) + cc*(1.0-u)*v + d*u*v;
         } else c = gen();
+        ${asMask && !g.mask ? 'c = vec4(c.a, c.a, 0.0, 1.0);' : ''}
         gl_FragColor = vec4(clamp(c.rgb, 0.0, 1.0), clamp(c.a, 0.0, 1.0));
       }`,
     uniforms, side: THREE.DoubleSide, depthTest: false, depthWrite: false,
   });
-  cache[type] = mat;
+  cache[ck] = mat;
   return mat;
 }
 
 export function applyParams(mat, type, params, layer) {
   const g = GENERATORS[type];
-  for (const p of [...g.params, ...(g.extra || [])]) {
+  for (const p of [...g.params, ...(g.extra || []), ...EDGE_PARAMS]) {
     const v = params[p.k] ?? p.v;
     if (p.t === 'points') { const arr = (v || []).slice(0, 16); arr.forEach((q, i) => mat.uniforms['p_' + p.k].value[i].set(q[0], q[1], q[2], q[3] ?? 1)); mat.uniforms['p_' + p.k + 'N'].value = arr.length; }
     else if (p.t === 'env') mat.uniforms['p_' + p.k].value = (v === 'custom' && layer?.envTex) ? layer.envTex : envTexture(v === 'custom' ? 'studio' : v);

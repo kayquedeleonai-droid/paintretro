@@ -290,7 +290,7 @@ class App {
   }
   addMask(value, L = this.tex.active) {
     if (!L) return; if (L.mask) return toast('A camada já tem máscara.');
-    this.tex.addMask(L, value); this.tex.editMask = true;
+    this.tex.addMask(L, value); this.tex.editMask = true; L.mask._ver = 1;
     const m = L.mask;
     this.pushStruct('Adicionar máscara', () => { L.mask = null; this.tex.editMask = false; L.rev++; this.tex.changed(); }, () => { L.mask = m; L.rev++; this.tex.changed(); }, () => { if (L.mask !== m) m.dispose(); });
     this.tex.changed(); this.dirtyDoc();
@@ -393,6 +393,24 @@ class App {
     if (before !== undefined && before !== value) this.pushStruct('Propriedade', () => { L[key] = before; this.tex.changed(); }, () => { L[key] = value; this.tex.changed(); });
     this.dirtyDoc();
   }
+  // Smart mask: mg = { type, params, mode } | null
+  setMG(L, mg, before) {
+    const apply = (v) => { L.mgen = v ? structuredClone(v) : null; this.tex.regenMaskGen(L); L.rev++; this.tex.changed(); this.ui.refreshProps(); };
+    apply(mg);
+    if (before !== undefined && JSON.stringify(before) !== JSON.stringify(mg)) this.pushStruct('Máscara inteligente', () => apply(before), () => apply(mg));
+    this.dirtyDoc();
+  }
+  setMGParam(L, k, v, before) {
+    L.mgen.params[k] = v; this.tex.regenMaskGen(L);
+    if (before !== undefined && before !== v) { const after = v; this.pushStruct('Máscara inteligente', () => { L.mgen.params[k] = before; this.tex.regenMaskGen(L); this.ui.refreshProps(); }, () => { L.mgen.params[k] = after; this.tex.regenMaskGen(L); this.ui.refreshProps(); }); }
+    this.dirtyDoc();
+  }
+  setMGMode(L, mode) {
+    const before = structuredClone(L.mgen);
+    if (mode === 3 && !L.mask) { this.addMask(0.5, L); toast('Máscara de intensidade criada (cinza = normal). Pincel aumenta, borracha diminui.'); }
+    this.setMG(L, { ...L.mgen, mode }, before);
+  }
+
   setParam(L, key, value, commitBefore) {
     L.params[key] = value; this.tex.regenerate(L);
     if (commitBefore !== undefined && commitBefore !== value) {
@@ -910,7 +928,7 @@ class App {
       const near = size === this.tex.size ? this.tex.near : this.baker.nearestMap(size);
       this.tex.hpMap?.dispose(); this.tex.hpMap = this.tex.padded(r.raw, near, size); r.raw.dispose(); if (near !== this.tex.near) near.dispose();
       this.tex.hpInfo = { size, dist, name: file.name };
-      for (const L of this.tex.layers) if (L.genType === 'hpdetail') this.tex.regenerate(L);
+      for (const L of this.tex.layers) { if (L.genType === 'hpdetail') this.tex.regenerate(L); if (L.mgen?.type === 'm_hp') this.tex.regenMaskGen(L); }
       if (!this.tex.layers.some((L) => L.genType === 'hpdetail')) this.addLayer('gen', 'hpdetail');
       this.progress(null); this.dirtyDoc(); this.ui.refreshLayers();
       toast(`Bake pronto: ${Math.round(r.hits / Math.max(1, r.total) * 100)}% dos texels acharam o high-poly.`, 'ok', 6000);
