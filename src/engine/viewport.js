@@ -231,6 +231,64 @@ export class Viewport {
   }
 
   // ----- picking -----
+  // ---- light gizmo (handle + line to the centre, spot cone, rectangle outline) ----
+  lightPos(pr) {
+    const az = THREE.MathUtils.degToRad(pr.az), el = THREE.MathUtils.degToRad(pr.el);
+    const d = new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).normalize();
+    const t = Math.round(pr.ltype || 0);
+    return { dir: d, pos: d.clone().multiplyScalar(t > 0 ? (pr.dist ?? 1.6) : 1.9), type: t };
+  }
+  updateLightGizmo(L, hot) {
+    if (!L) { if (this.lg) this.lg.visible = false; return; }
+    if (!this.lg) {
+      const g = new THREE.Group(); g.renderOrder = 999;
+      const mat = (c, o = 1) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthTest: false, depthWrite: false });
+      const lmat = new THREE.LineBasicMaterial({ color: 0xffd36b, transparent: true, opacity: 0.8, depthTest: false });
+      this.lgBall = new THREE.Mesh(new THREE.SphereGeometry(0.06, 20, 14), mat(0xffd36b));
+      this.lgRing = new THREE.Mesh(new THREE.RingGeometry(0.085, 0.1, 32), mat(0xffffff, 0.9));
+      this.lgLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(1, 0, 0)]), lmat);
+      this.lgCone = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.ConeGeometry(1, 1, 24, 1, true)), lmat);
+      this.lgRect = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-0.5, -0.5, 0), new THREE.Vector3(0.5, -0.5, 0), new THREE.Vector3(0.5, 0.5, 0), new THREE.Vector3(-0.5, 0.5, 0)]), lmat);
+      for (const o of [this.lgBall, this.lgRing, this.lgLine, this.lgCone, this.lgRect]) { o.renderOrder = 999; o.frustumCulled = false; g.add(o); }
+      this.lg = g; this.scene.add(g);
+    }
+    const pr = L.params; const { dir, pos, type } = this.lightPos(pr);
+    this.lg.visible = true;
+    const k = this.camera.position.distanceTo(pos) * 0.22;
+    this.lgBall.position.copy(pos); this.lgBall.scale.setScalar(k * (hot ? 1.3 : 1));
+    this.lgBall.material.color.set(new THREE.Color(pr.light || '#ffd36b'));
+    this.lgRing.position.copy(pos); this.lgRing.scale.setScalar(k * (hot ? 1.3 : 1)); this.lgRing.quaternion.copy(this.camera.quaternion);
+    this.lgLine.geometry.setFromPoints([pos, type > 0 ? new THREE.Vector3() : pos.clone().multiplyScalar(0.55)]);
+    this.lgCone.visible = type === 2; this.lgRect.visible = type === 3;
+    if (type === 2) {
+      const h = pos.length(); const r = Math.tan(THREE.MathUtils.degToRad(pr.cone ?? 30)) * h;
+      this.lgCone.scale.set(r, h, r);
+      this.lgCone.position.copy(pos).multiplyScalar(0.5);
+      this.lgCone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    }
+    if (type === 3) {
+      this.lgRect.position.copy(pos); this.lgRect.lookAt(0, 0, 0);
+      this.lgRect.rotateZ(THREE.MathUtils.degToRad(pr.rrot || 0)); this.lgRect.scale.set(pr.rw ?? 0.8, pr.rh ?? 0.5, 1);
+    }
+    this.needsRender = true;
+  }
+  // screen-space distance (px) from a region point to the gizmo handle
+  gizmoDist(x, y) {
+    if (!this.lg?.visible) return Infinity;
+    const p = this.lgBall.position.clone().project(this.camera);
+    const sx = (p.x * 0.5 + 0.5) * this.r3d.w, sy = (-p.y * 0.5 + 0.5) * this.r3d.h;
+    return Math.hypot(sx - x, sy - y);
+  }
+  // direction from the centre under the mouse, on a sphere of the given radius (for dragging the light)
+  dirOnSphere(x, y, radius) {
+    const ndc = new THREE.Vector2(x / this.r3d.w * 2 - 1, -(y / this.r3d.h) * 2 + 1);
+    const rc = new THREE.Raycaster(); rc.setFromCamera(ndc, this.camera);
+    const sph = new THREE.Sphere(new THREE.Vector3(), radius); const hit = new THREE.Vector3();
+    if (rc.ray.intersectSphere(sph, hit)) return hit.normalize();
+    // outside the sphere: closest point of the ray to the centre
+    rc.ray.closestPointToPoint(new THREE.Vector3(), hit); return hit.normalize();
+  }
+
   pick(x, y) {
     if (!this.mesh) return null;
     const ndc = new THREE.Vector2(x / this.r3d.w * 2 - 1, -(y / this.r3d.h) * 2 + 1);

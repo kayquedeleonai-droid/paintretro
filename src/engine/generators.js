@@ -15,7 +15,7 @@ export const GENERATORS = {
   light: {
     name: 'Luz estilizada', icon: 'sun', blend: 14, opacity: 0.85,
     desc: 'Luz limpa de cel-shading gravada na cor: sol, pontual, spot ou retangular, com terminador nítido, rim, brilho e luz de baixo (para o modelo nunca ficar preto por baixo, como nos assets do AC). Mesclagem Iluminação: meio-tom cinza = cor original; a sombra escurece até cores bem claras e saturadas.',
-    actions: [{ id: 'top', label: 'Levar para o topo (iluminar tudo)', icon: 'arrow-up-to-line' }],
+    actions: [{ id: 'top', label: 'Levar para o topo (iluminar tudo)', icon: 'arrow-up-to-line' }, { id: 'gizmo', label: 'Mostrar/esconder alça no 3D', icon: 'move-3d' }, { id: 'cam', label: 'Luz vindo da câmera', icon: 'camera' }],
     params: [
       { k: 'ltype', t: 'select', v: 0, options: ['Sol (direcional)', 'Pontual (lâmpada)', 'Spot (cone)', 'Retangular (janela/painel)'], label: 'Tipo de luz' },
       { k: 'inten', t: 'range', v: 1, min: 0, max: 2.5, step: 0.01, label: 'Intensidade geral' },

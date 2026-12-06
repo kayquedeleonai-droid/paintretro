@@ -608,6 +608,9 @@ class App {
         h('button.chip', { onclick: () => { md.close(); this.importSmartMaterial(); } }, icon('upload'), 'Importar .json'))) });
   }
 
+  // the light whose gizmo is shown: the active layer when it is a stylized light (and the gizmo is on)
+  gizmoLight() { const L = this.tex?.active; return this.S.lightGizmo !== false && L && L.type === 'gen' && L.genType === 'light' && L.visible ? L : null; }
+
   // ---- multi-selection of layers (Ctrl+click toggles, Shift+click range) ----
   selectedLayers() {
     const T = this.tex; const ids = this.layerSel && this.layerSel.size ? this.layerSel : new Set([T.activeId]);
@@ -737,6 +740,7 @@ class App {
   }
 
   async genAction(L, id) {
+    if (id === 'gizmo') { this.S.lightGizmo = this.S.lightGizmo === false; this.viewport.needsRender = true; return toast(this.S.lightGizmo === false ? 'Alça da luz escondida' : 'Alça da luz: arraste a bolinha no 3D · Shift+arrastar = distância'); }
     if (id === 'top') {
       if (L.parent != null) { const prev = L.parent; L.parent = null; this.pushStruct('Soltar da pasta', () => { L.parent = prev; this.tex.changed(); }, () => { L.parent = null; this.tex.changed(); }); }
       this.moveLayer(L, this.tex.layers.length - 1); this.ui.refreshLayers();
@@ -745,7 +749,8 @@ class App {
     if (id === 'cam') {
       const d = this.viewport.camera.position.clone().sub(this.viewport.orbit.target).normalize();
       const before = { ...L.params };
-      L.params.vaz = Math.round(Math.atan2(d.x, d.z) * 180 / Math.PI); L.params.vel = Math.round(Math.asin(d.y) * 180 / Math.PI);
+      const kz = L.genType === 'light' ? ['az', 'el'] : ['vaz', 'vel'];
+      L.params[kz[0]] = Math.round(Math.atan2(d.x, d.z) * 180 / Math.PI); L.params[kz[1]] = Math.round(Math.asin(d.y) * 180 / Math.PI);
       this.tex.regenerate(L); this.ui.refreshProps();
       const after = { ...L.params };
       this.pushStruct('Ângulo', () => { L.params = { ...before }; this.tex.regenerate(L); this.ui.refreshProps(); }, () => { L.params = { ...after }; this.tex.regenerate(L); this.ui.refreshProps(); });
@@ -872,6 +877,12 @@ class App {
         if (b === 0 && (e.altKey || spaceDown)) return reg.kind === '3d' ? (e.shiftKey ? 'pan' : 'orbit') : 'pan2d';
         return null;
       })();
+      // light gizmo: drag the sun/lamp handle in the 3D view
+      const LG = this.gizmoLight();
+      if (!navMode && b === 0 && LG && reg.kind === '3d' && vp.gizmoDist(reg.x, reg.y) < 18) {
+        const pr = LG.params; this.gdrag = { L: LG, before: { az: pr.az, el: pr.el, dist: pr.dist }, sy: e.clientY, d0: pr.dist ?? 1.6, rad: vp.lightPos(pr).pos.length(), t: 0 };
+        return;
+      }
       if (navMode) { nav = { mode: navMode, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, reg, alt: e.altKey && b === 0, size0: this.S.brush.size, hard0: this.S.brush.hardness, flow0: this.S.brush.flow }; return; }
       if (b !== 0 && !(e.pointerType === 'pen' && b === 5)) return;
       if (this.placeMode && reg.kind === '3d') {
@@ -889,6 +900,7 @@ class App {
       this.ui.setPressure(e.pointerType === 'pen' ? e.pressure : null, e.pointerType === 'pen' ? this.pressure(e) : null);
       const reg = vp.regionAt(e.clientX, e.clientY);
       this.moveCursor(e, reg);
+      if (!nav && !this.gdrag && reg?.kind === '3d') { const hot = !!this.gizmoLight() && vp.gizmoDist(reg.x, reg.y) < 18; if (hot !== !!this._gHot) { this._gHot = hot; vp.renderer.domElement.style.cursor = hot ? 'grab' : ''; this.ui.cursor.style.opacity = hot ? '0' : ''; } }
       if (nav) {
         const dx = e.clientX - nav.x, dy = e.clientY - nav.y; nav.x = e.clientX; nav.y = e.clientY;
         if (nav.mode === 'orbit') vp.orbitBy(dx, dy);
@@ -903,6 +915,13 @@ class App {
           if (this.S.brush.alpha === 'round') this.S.brush.hardness = Math.max(0, Math.min(1, nav.hard0 - ty * 0.004));
           this.ui.refreshBrushValues(); this.placeCursor(nav.sx, nav.sy, true);
         }
+        return;
+      }
+      if (this.gdrag) {
+        const G = this.gdrag; const pr = G.L.params;
+        if (e.shiftKey && (pr.ltype || 0) > 0) pr.dist = Math.max(0.2, Math.min(5, G.d0 * Math.exp((G.sy - e.clientY) * 0.01)));
+        else if (reg?.kind === '3d') { const d = vp.dirOnSphere(reg.x, reg.y, G.rad); pr.az = Math.round(Math.atan2(d.x, d.z) * 180 / Math.PI); pr.el = Math.round(Math.asin(Math.max(-1, Math.min(1, d.y))) * 180 / Math.PI); }
+        const now = performance.now(); if (now - G.t > 140) { G.t = now; this.tex.regenerate(G.L); this.tex.changed(); }
         return;
       }
       if (this.drag) { this.dragMove(e); return; }
@@ -927,6 +946,12 @@ class App {
           else if (this.S.tool === 'brush' || this.S.tool === 'eraser') this.pickColorAt(nav.reg);
         }
         nav = null; return;
+      }
+      if (this.gdrag) {
+        const G = this.gdrag; this.gdrag = null; const L = G.L; const after = { az: L.params.az, el: L.params.el, dist: L.params.dist };
+        this.tex.regenerate(L); this.tex.changed(); this.ui.refreshProps();
+        const set = (v) => { Object.assign(L.params, v); this.tex.regenerate(L); this.tex.changed(); this.ui.refreshProps(); };
+        this.pushStruct('Mover luz', () => set(G.before), () => set(after)); this.dirtyDoc(); return;
       }
       if (this.drag) { this.dragEnd(); return; }
       if (this.lasso) { const L = this.lasso; this.lasso = null; this.ui.showLasso(null); this.applyLasso(L); return; }
@@ -1355,6 +1380,7 @@ class App {
     requestAnimationFrame(this.loop);
     const t = this.tex;
     if (this.uvPlace) this.uvPlace.sync();
+    if (this.model && this.tex?.ready) this.viewport.updateLightGizmo(this.gizmoLight(), !!this.gdrag || this._gHot);
     if (this.model && t.ready && this.partStroke) {
       if (this.particles.active) { const dabs = this.particles.step(this.S.part); if (dabs.length) { this.painter.queue.push(...dabs); } }
       else if (!this.partHold) { this.painter.flush(t.strokeRT, this.partsTex, this.maps, t.strokeColRT); this.partStroke = false; this.stroking = false; this.commitStroke('Partículas'); }
