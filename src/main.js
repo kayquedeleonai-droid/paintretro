@@ -934,7 +934,9 @@ class App {
         return;
       }
       if (this.drag) { this.dragMove(e); return; }
-      if (this.lasso) { const rect = vp.renderer.domElement.getBoundingClientRect(); const L = this.lasso; const x = e.clientX - rect.left - L.reg.r.x, y = e.clientY - rect.top; const q = L.pts[L.pts.length - 1]; if (Math.hypot(x - q[0], y - q[1]) > 3) { L.pts.push([x, y]); this.ui.showLasso(L); } return; }
+      if (this.lasso) { const rect = vp.renderer.domElement.getBoundingClientRect(); const L = this.lasso; const x = e.clientX - rect.left - L.reg.r.x, y = e.clientY - rect.top;
+        if (L.rect) { const [x0, y0] = L.pts[0]; L.pts = [[x0, y0], [x, y0], [x, y], [x0, y]]; this.ui.showLasso(L); return; }
+        const q = L.pts[L.pts.length - 1]; if (Math.hypot(x - q[0], y - q[1]) > 3) { L.pts.push([x, y]); this.ui.showLasso(L); } return; }
       if (this.partHold && reg?.kind === '3d') { const now = performance.now(); if (now - this.partHold.t > 40) { this.partHold.t = now; this.particles.spawn(this.S.part.kind, reg, this.S.part); } return; }
       if (this.stroking && this.stroke) {
         const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
@@ -1018,7 +1020,7 @@ class App {
       if (!this.cloneOff) this.cloneOff = [Math.round((this.cloneSrc.x - uv.x) * n), Math.round((this.cloneSrc.y - uv.y) * n)];
       this.startStroke(reg, e, false, { mode: 'clone', cloneOff: this.cloneOff, label: 'Clonar' });
     } else if (tool === 'lasso') {
-      this.lasso = { reg, pts: [[reg.x, reg.y]], op: e.shiftKey ? 1 : (e.ctrlKey || e.metaKey) ? 2 : 0 };
+      this.lasso = { reg, rect: this.S.lassoRect !== false, pts: [[reg.x, reg.y]], op: e.shiftKey ? 1 : (e.ctrlKey || e.metaKey || e.altKey) ? 2 : 0 };
       this.ui.showLasso(this.lasso);
     } else if (tool === 'stamp' || tool === 'gradient') {
       this.drag = { tool, reg, x0: reg.x, y0: reg.gy, sx: e.clientX, sy: e.clientY, x1: reg.x, y1: reg.gy };
@@ -1211,7 +1213,8 @@ class App {
         case 'r': this.setTool('blur'); break;
         case 'd': this.setTool('gradient'); break;
         case 'k': this.setTool('stamp'); break;
-        case 'o': this.setTool('lasso'); break;
+        case 'o': this.S.lassoRect = false; this.setTool('lasso'); break;
+        case 'u': this.S.lassoRect = true; this.setTool('lasso'); break;
         case 'j': this.setTool('particles'); break;
         case 't': this.setTool('stamp'); this.ui.setLeftTab('text'); break;
         case 'm': this.S.sym = !this.S.sym; this.ui.refreshTools(); toast(this.S.sym ? 'Simetria X ligada' : 'Simetria desligada'); break;

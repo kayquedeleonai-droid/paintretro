@@ -333,9 +333,9 @@ export function buildUI(A) {
       A.tex?.selOn ? h('button.chip', { onclick: () => A.deselect() }, icon('x'), 'Limpar seleção') : null);
     else if (t === 'gradient') add(h('span.tl', {}, 'Gradiente'), seg([['Linear', 0, 'move-right'], ['Radial', 1, 'circle-dot']], A.S.gradRadial ? 1 : 0, (v) => { A.S.gradRadial = !!v; }), h('span.tl', {}, 'cor 1 → cor 2'));
     else if (t === 'lasso' || A.tex.selOn) {
-      if (t === 'lasso') add(h('span.tl', {}, 'Laço'), toggle('Atravessar o modelo', !!A.S.lassoThrough, (v) => { A.S.lassoThrough = v; }, 'scan-eye'));
+      if (t === 'lasso') add(h('span.tl', {}, 'Seleção'), seg([['Retângulo', 1, 'square-dashed', 'Clique e arraste um retângulo (ótimo na UV 2D)'], ['Laço livre', 0, 'lasso', 'Desenhe o contorno à mão']], A.S.lassoRect !== false ? 1 : 0, (v) => { A.S.lassoRect = !!v; }), toggle('Atravessar o modelo', !!A.S.lassoThrough, (v) => { A.S.lassoThrough = v; }, 'scan-eye'));
       if (A.tex.selOn) add(h('span.tl', { style: { color: 'var(--acc)' } }, 'Seleção ativa'), h('button.chip', { onclick: () => A.invertSel() }, icon('arrow-left-right'), 'Inverter'), h('button.chip', { onclick: () => A.selToMask() }, icon('square-split-horizontal'), 'Virar máscara'), h('button.chip', { onclick: () => A.deselect() }, icon('x'), 'Desmarcar'));
-      else add(h('span.tl', {}, 'Arraste para desenhar · Shift soma · Ctrl subtrai'));
+      else add(h('span.tl', {}, 'Arraste na UV 2D ou no 3D · Shift soma · Ctrl subtrai · depois "Virar máscara"'));
     }
     else if (t === 'particles') { const P = A.S.part; add(seg(PARTICLE_PRESETS.map(([n, k, ic]) => [n, k, ic]), P.kind, (v) => { P.kind = v; }),
       slider({ label: 'Qtde', min: 1, max: 20, step: 1, value: P.amount, onInput: (v) => { P.amount = v; } }),
