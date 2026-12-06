@@ -16,6 +16,9 @@ export const GENERATORS = {
     desc: 'Luz limpa de cel-shading gravada na cor: sol, pontual, spot ou retangular, com terminador nítido, rim, brilho e luz de baixo (para o modelo nunca ficar preto por baixo, como nos assets do AC). No modo Sobrepor, meio-tom cinza = cor original.',
     params: [
       { k: 'ltype', t: 'select', v: 0, options: ['Sol (direcional)', 'Pontual (lâmpada)', 'Spot (cone)', 'Retangular (janela/painel)'], label: 'Tipo de luz' },
+      { k: 'inten', t: 'range', v: 1, min: 0, max: 2.5, step: 0.01, label: 'Intensidade geral' },
+      { k: 'litI', t: 'range', v: 1, min: 0, max: 2.5, step: 0.01, label: 'Força da luz' },
+      { k: 'shI', t: 'range', v: 1, min: 0, max: 2.5, step: 0.01, label: 'Força da sombra' },
       { k: 'light', t: 'color', v: '#fff1cf', label: 'Luz' },
       { k: 'mid', t: 'color', v: '#86817c', label: 'Meio-tom' },
       { k: 'shadow', t: 'color', v: '#2c2640', label: 'Sombra' },
@@ -105,6 +108,9 @@ export const GENERATORS = {
       float fb = smoothstep(1.0 - p_fillW*1.6, 1.0 - p_fillW*1.6 + sw*0.6 + 0.05, -N.y) * mix(1.0, 0.6, AO < 0.5 ? 1.0 : 0.0);
       col = mix(col, max(col, p_fillC), fb * p_fill);
       col = max(col, mix(p_shadow, p_mid, p_floorV));
+      // intensity: scale the departure from the neutral mid-tone (lights and shadows separately)
+      vec3 dv = col - p_mid; float dl = dot(dv, vec3(0.299, 0.587, 0.114));
+      col = clamp(p_mid + dv * p_inten * (dl >= 0.0 ? p_litI : p_shI), 0.0, 1.0);
       return vec4(col, 1.0);`,
   },
   gradient: {
