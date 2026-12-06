@@ -20,11 +20,23 @@ export const SMART_MATERIALS = [
   { id: 'brushed-steel', name: 'Aço escovado', icon: 'gem', items: [
     { type: 'gen', gen: 'hdr', params: { env: 'studio', tint: '#c8ced6', blur: 0.3 } },
     { type: 'gen', gen: 'metal', params: { streaks: 1.2 }, opacity: 0.45, blend: 4 },
+    { type: 'gen', gen: 'brushed', params: { mode: 0, density: 120 }, opacity: 0.6 },
+    { type: 'gen', gen: 'diag', params: { freq: 2.2, width: 0.2 }, opacity: 0.5 },
     { type: 'gen', gen: 'scratches', params: { density: 0.35 }, opacity: 0.6 },
   ] },
   { id: 'gold', name: 'Latão / ouro', icon: 'crown', items: [
     { type: 'gen', gen: 'hdr', params: { env: 'desert', tint: '#d8a945', blur: 0.2, exposure: 1.3 } },
     { type: 'gen', gen: 'dirt', params: { color: '#3b2a12', amount: 0.3 }, opacity: 0.7 },
+  ] },
+  { id: 'old-wood', name: 'Madeira velha rachada', icon: 'trees', items: [
+    { type: 'gen', gen: 'wood', params: { style: 0, planks: 5, weather: 0.7, cracks: 0.6, c1: '#8c7a62', c2: '#5b4a37', plankLen: 1.2 } },
+    { type: 'gen', gen: 'edges', params: { width: 0.08 }, opacity: 0.5 },
+    { type: 'gen', gen: 'dirt', params: { amount: 0.45 } },
+  ] },
+  { id: 'fine-wood', name: 'Madeira de coronha (veio fino)', icon: 'trees', items: [
+    { type: 'gen', gen: 'wood', params: { style: 1, planks: 0, c1: '#9a5b2e', c2: '#5e3215', c3: '#2c1508', grain: 1.1, fiberS: 110, knots: 0 } },
+    { type: 'gen', gen: 'diag', params: { freq: 1.5, width: 0.3, soft: 0.8, color: '#ffe6c8' }, opacity: 0.25 },
+    { type: 'gen', gen: 'edgewear', params: { color: '#c08a5a', width: 0.1 } },
   ] },
   { id: 'crate-wood', name: 'Madeira de caixote', icon: 'trees', items: [
     { type: 'gen', gen: 'wood', params: { planks: 6 } },
@@ -55,6 +67,7 @@ export const SMART_MATERIALS = [
   ] },
   { id: 'gunmetal', name: 'Metal de arma (escuro)', icon: 'crosshair', items: [
     { type: 'gen', gen: 'hdr', name: 'Reflexo escuro', params: { env: 'industrial', tint: '#8a929b', blur: 0.4 } },
+    { type: 'gen', gen: 'diag', name: 'Reflexo diagonal', params: { freq: 3, width: 0.14, color: '#c3ccd6' }, opacity: 0.45 },
     { type: 'gen', gen: 'edgewear', name: 'Quinas gastas', params: { color: '#b9c0c6', width: 0.12 } },
     { type: 'gen', gen: 'scratches', params: { density: 0.25 }, opacity: 0.45 },
     { type: 'gen', gen: 'dirt', params: { amount: 0.25 }, opacity: 0.7 },
@@ -66,6 +79,7 @@ export const SMART_MATERIALS = [
   ] },
   { id: 'chrome', name: 'Cromado', icon: 'sparkle', items: [
     { type: 'gen', gen: 'hdr', params: { env: 'studio', tint: '#e8eef4', blur: 0.08, exposure: 1.2 } },
+    { type: 'gen', gen: 'diag', params: { freq: 1.6, width: 0.25, soft: 0.2, color: '#ffffff' }, opacity: 0.7 },
   ] },
   { id: 'plastic-color', name: 'Plástico colorido', icon: 'shapes', items: [
     { type: 'gen', gen: 'fill', name: 'Cor do plástico', params: { color: '#a5462f' } },

@@ -295,14 +295,27 @@ export const GENERATORS = {
   },
   wood: {
     name: 'Madeira', icon: 'trees', blend: 0, opacity: 1,
+    desc: 'Madeira procedural: tábuas, só fibras, anéis de topo, compensado ou veio largo (catedral). Nós, empeno, variação por tábua, emendas e madeira velha/rachada.',
     params: [
+      { k: 'style', t: 'select', v: 0, options: ['Tábuas com anéis', 'Só fibras (veio reto)', 'Anéis de topo (tora cortada)', 'Compensado', 'Veio largo (catedral)'], label: 'Tipo' },
       { k: 'c1', t: 'color', v: '#8a5d36', label: 'Clara' },
       { k: 'c2', t: 'color', v: '#4d301a', label: 'Escura' },
+      { k: 'c3', t: 'color', v: '#2e1c0f', label: 'Fibras / nós' },
       { k: 'axis', t: 'select', v: 0, options: ['Veio em X', 'Veio em Y', 'Veio em Z'], label: 'Direção' },
       { k: 'planks', t: 'range', v: 4, min: 0, max: 20, step: 1, label: 'Tábuas' },
       { k: 'gap', t: 'range', v: 0.04, min: 0, max: 0.2, step: 0.005, label: 'Fresta' },
+      { k: 'plankLen', t: 'range', v: 0, min: 0, max: 6, step: 0.05, label: 'Emendas no comprimento' },
+      { k: 'plankVar', t: 'range', v: 0.35, min: 0, max: 1, step: 0.01, label: 'Variação entre tábuas' },
       { k: 'rings', t: 'range', v: 7, min: 1, max: 30, step: 0.1, label: 'Anéis' },
+      { k: 'ringSharp', t: 'range', v: 0.3, min: 0, max: 1, step: 0.01, label: 'Anéis marcados' },
+      { k: 'warp', t: 'range', v: 0.35, min: 0, max: 1.5, step: 0.01, label: 'Ondulação do veio' },
       { k: 'grain', t: 'range', v: 0.6, min: 0, max: 2, step: 0.01, label: 'Fibras' },
+      { k: 'fiberS', t: 'range', v: 60, min: 5, max: 250, step: 1, label: 'Densidade das fibras' },
+      { k: 'fiberLen', t: 'range', v: 1.5, min: 0.2, max: 8, step: 0.05, label: 'Comprimento das fibras' },
+      { k: 'knots', t: 'range', v: 0.2, min: 0, max: 1, step: 0.01, label: 'Nós' },
+      { k: 'knotS', t: 'range', v: 1.2, min: 0.3, max: 4, step: 0.01, label: 'Tamanho dos nós' },
+      { k: 'weather', t: 'range', v: 0, min: 0, max: 1, step: 0.01, label: 'Madeira velha (acinzentada)' },
+      { k: 'cracks', t: 'range', v: 0, min: 0, max: 1, step: 0.01, label: 'Rachaduras' },
       { k: 'steps', t: 'range', v: 4, min: 0, max: 8, step: 1, label: 'Faixas (handpaint)' },
       { k: 'seed', t: 'seed', v: 2, label: 'Semente' },
     ],
@@ -310,14 +323,118 @@ export const GENERATORS = {
       vec3 q = P + SEED*0.1;
       float a, u, v;
       if(p_axis < 0.5){ a = q.x; u = q.y; v = q.z; } else if(p_axis < 1.5){ a = q.y; u = q.x; v = q.z; } else { a = q.z; u = q.y; v = q.x; }
-      float pl = p_planks > 0.5 ? floor(u*p_planks*0.5) : 0.0;
-      float ph = hash13(vec3(pl, 3.1, 7.7) + SEED);
-      float ring = fract((v + u*0.3 + fbm(vec3(a*0.35, u*1.5, v*1.5) + ph*10.0, 3)*0.35)*p_rings + ph);
-      ring = post(smoothstep(0.1, 0.9, ring), p_steps);
-      float gr = snoise(vec3(a*0.6, u*60.0, v*60.0) + ph*20.0);
-      vec3 col = mix(p_c2, p_c1, ring) * (1.0 + gr*0.08*p_grain);
-      col *= 0.9 + 0.2*ph;
-      if(p_planks > 0.5){ float d = fract(u*p_planks*0.5); float g = smoothstep(0.0, p_gap, d) * smoothstep(1.0, 1.0 - p_gap, d); col *= mix(0.3, 1.0, g); }
+      // planks + end joints
+      float np = max(p_planks, 0.0) * 0.5;
+      float pl = np > 0.25 ? floor(u*np) : 0.0;
+      float ul = np > 0.25 ? fract(u*np) : fract(u*0.5 + 0.5);
+      float seg = 0.0; float al = 0.5;
+      if (p_plankLen > 0.01) { float off = hash13(vec3(pl, 9.1, 1.3) + SEED); float t = a*p_plankLen + off; seg = floor(t); al = fract(t); }
+      float ph = hash13(vec3(pl, seg*3.7 + 3.1, 7.7) + SEED);
+      // wavy grain
+      float wv = fbm(vec3(a*0.35, u*1.5, v*1.5) + ph*10.0, 3) * p_warp;
+      // knots: rings bend around them
+      vec2 kv = voronoi(vec3(a*0.9/p_knotS, u*2.2/p_knotS, v*2.2/p_knotS) + SEED*0.7 + ph*5.0);
+      float isK = step(1.0 - p_knots*0.6, kv.y);
+      float kd = kv.x * p_knotS;
+      float kBend = isK * 0.35 / (kd*6.0 + 0.35);
+      // ring coordinate per style
+      float rc;
+      if (p_style < 0.5)      rc = (v + u*0.3 + wv*0.35 + kBend) * p_rings + ph;
+      else if (p_style < 1.5) rc = (u*3.0 + wv*0.15 + kBend*0.5) * p_rings * 0.35 + ph;
+      else if (p_style < 2.5) { vec2 c = vec2(hash13(vec3(pl,1.0,2.0)+SEED)-0.5, hash13(vec3(pl,4.0,5.0)+SEED)-0.5)*0.6; rc = length(vec2(u, v) - c) * p_rings * 1.4 + wv*0.4 + ph; }
+      else if (p_style < 3.5) rc = (v*0.4 + fbm(vec3(a*0.2, u*0.8, v*0.8) + ph*7.0, 4)*1.2 + kBend) * p_rings * 0.35 + ph;
+      else                    rc = (length(vec2((ul - 0.5)*1.6, v + 1.2)) + a*0.06 + wv*0.25 + kBend) * p_rings + ph;
+      float r = fract(rc);
+      float ring = mix(smoothstep(0.1, 0.9, r), smoothstep(0.55, 0.62, r) * (1.0 - smoothstep(0.92, 1.0, r)), p_ringSharp);
+      ring = post(ring, p_steps);
+      if (p_style > 0.5 && p_style < 1.5) ring = 0.55 + (ring - 0.5) * 0.18;
+      vec3 col = mix(p_c2, p_c1, ring);
+      // fibres: long thin dark lines along the grain
+      float fs = p_fiberS;
+      float fb = abs(snoise(vec3(a*0.6/p_fiberLen, u*fs + wv*2.0, v*fs) + ph*20.0));
+      float fline = (1.0 - smoothstep(0.0, 0.16, fb)) * smoothstep(-0.2, 0.6, snoise(vec3(a*0.25/p_fiberLen, u*fs*0.25, v*fs*0.25) + 7.0));
+      if (p_style > 1.5 && p_style < 2.5) { float ang = atan(v, u); fline = (1.0 - smoothstep(0.0, 0.1, abs(snoise(vec3(ang*6.0, length(vec2(u,v))*2.0, 1.0) + ph*9.0)))) * 0.6; }
+      col = mix(col, p_c3, clamp(fline * p_grain * (p_style > 0.5 && p_style < 1.5 ? 0.9 : 0.6), 0.0, 1.0));
+      col *= 1.0 + snoise(vec3(a*0.8, u*fs*0.6, v*fs*0.6) + ph*3.0) * 0.05 * p_grain;
+      // per-plank variation
+      col *= 1.0 + (ph - 0.5) * 0.5 * p_plankVar;
+      col = mix(col, mix(p_c1, p_c2, ph), 0.25 * p_plankVar * hash13(vec3(pl, seg, 2.0) + SEED));
+      // knot cores
+      col = mix(col, p_c3, isK * (1.0 - smoothstep(0.05, 0.16, kd)) * 0.9);
+      // weathered: grey, dry, cracks along the grain
+      float gray = dot(col, vec3(0.299, 0.587, 0.114));
+      col = mix(col, vec3(gray) * vec3(0.95, 0.97, 1.0) * 1.1, p_weather * 0.75);
+      float ck = abs(snoise(vec3(a*0.4, u*fs*0.35, v*fs*0.35) + ph*11.0 + 3.0));
+      float crack = (1.0 - smoothstep(0.0, 0.05 + 0.02*p_cracks, ck)) * smoothstep(1.0 - p_cracks, 1.0 - p_cracks + 0.2, fbm01(vec3(a*0.7, u*4.0, v*4.0) + ph*13.0, 3));
+      col = mix(col, p_c3 * 0.6, crack * p_cracks);
+      // gaps between planks and end joints
+      if (np > 0.25) { float g = smoothstep(0.0, p_gap, ul) * smoothstep(1.0, 1.0 - p_gap, ul); col *= mix(0.3, 1.0, g); }
+      if (p_plankLen > 0.01) { float g2 = smoothstep(0.0, p_gap*0.6 + 0.004, al) * smoothstep(1.0, 1.0 - p_gap*0.6 - 0.004, al); col *= mix(0.35, 1.0, g2); }
+      return vec4(col, 1.0);`,
+  },
+  diag: {
+    name: 'Reflexo diagonal', icon: 'sparkles', blend: 2, opacity: 0.6,
+    desc: 'Faixas de reflexo na diagonal, o brilho clássico de metal de jogo antigo. Some com outros metais (modo Tela).',
+    params: [
+      { k: 'color', t: 'color', v: '#d9e4ee', label: 'Cor do reflexo' },
+      { k: 'space', t: 'select', v: 0, options: ['Por face do objeto (3D)', 'Pela UV'], label: 'Espaço' },
+      { k: 'angle', t: 'range', v: 35, min: -90, max: 90, step: 1, label: 'Ângulo', unit: '°' },
+      { k: 'freq', t: 'range', v: 2.5, min: 0.2, max: 20, step: 0.05, label: 'Quantidade de faixas' },
+      { k: 'width', t: 'range', v: 0.18, min: 0.01, max: 0.9, step: 0.005, label: 'Largura' },
+      { k: 'soft', t: 'range', v: 0.4, min: 0, max: 1, step: 0.01, label: 'Suavidade' },
+      { k: 'double', t: 'range', v: 0.6, min: 0, max: 1, step: 0.01, label: 'Faixa dupla (fina ao lado)' },
+      { k: 'jitter', t: 'range', v: 0.35, min: 0, max: 1, step: 0.01, label: 'Irregular' },
+      { k: 'fillB', t: 'range', v: 0.7, min: 0, max: 1, step: 0.01, label: 'Faixas presentes' },
+      { k: 'breakup', t: 'range', v: 0.3, min: 0, max: 1, step: 0.01, label: 'Quebrar com ruído' },
+      { k: 'facing', t: 'range', v: 0, min: 0, max: 1, step: 0.01, label: 'Só nas faces para cima' },
+      { k: 'seed', t: 'seed', v: 4, label: 'Semente' },
+    ],
+    body: `
+      vec2 c2;
+      if (p_space > 0.5) c2 = UV * 2.0;
+      else { vec3 an = abs(N); c2 = an.x > an.y && an.x > an.z ? P.zy : (an.y > an.z ? P.xz : P.xy); }
+      float ang = radians(p_angle);
+      float d = c2.x*cos(ang) + c2.y*sin(ang);
+      float x = d * p_freq + SEED.x;
+      float id = floor(x); float h = hash13(vec3(id, 5.0, 2.0) + SEED);
+      float f = fract(x) + (h - 0.5) * p_jitter * 0.6;
+      float w = p_width * (0.6 + 0.8 * hash13(vec3(id, 1.0, 9.0) + SEED) * p_jitter + (1.0 - p_jitter) * 0.4);
+      float sm = 0.002 + p_soft * w * 0.9;
+      float b1 = smoothstep(0.5 - w*0.5 - sm, 0.5 - w*0.5 + sm*0.2, f) * (1.0 - smoothstep(0.5 + w*0.5 - sm*0.2, 0.5 + w*0.5 + sm, f));
+      float o2 = 0.5 + w*0.5 + w*0.45; float w2 = w*0.22;
+      float b2 = smoothstep(o2 - w2 - sm*0.4, o2 - w2, f) * (1.0 - smoothstep(o2 + w2, o2 + w2 + sm*0.4, f)) * p_double;
+      float m = max(b1, b2) * step(1.0 - p_fillB, h);
+      m *= mix(1.0, smoothstep(0.25, 0.75, fbm01(P*3.0 + SEED, 3)), p_breakup);
+      m *= mix(1.0, smoothstep(-0.2, 0.6, N.y), p_facing);
+      return vec4(p_color, clamp(m, 0.0, 1.0));`,
+  },
+  brushed: {
+    name: 'Escovado / estrias', icon: 'align-justify', blend: 3, opacity: 0.7,
+    desc: 'Estrias finas de metal escovado: reto, circular (torneado) ou pela UV. Modo Sobrepor: clareia e escurece por cima da base.',
+    params: [
+      { k: 'light', t: 'color', v: '#e6ebf0', label: 'Estria clara' },
+      { k: 'dark', t: 'color', v: '#2a2e33', label: 'Estria escura' },
+      { k: 'mode', t: 'select', v: 0, options: ['Reto em X', 'Reto em Y', 'Reto em Z', 'Circular (torneado)', 'Pela UV (horizontal)', 'Pela UV (vertical)'], label: 'Direção' },
+      { k: 'density', t: 'range', v: 90, min: 5, max: 400, step: 1, label: 'Densidade' },
+      { k: 'len', t: 'range', v: 2, min: 0.1, max: 12, step: 0.05, label: 'Comprimento' },
+      { k: 'contrast', t: 'range', v: 1, min: 0, max: 3, step: 0.01, label: 'Contraste' },
+      { k: 'balance', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Claro × escuro' },
+      { k: 'patches', t: 'range', v: 0.35, min: 0, max: 1, step: 0.01, label: 'Manchas de polimento' },
+      { k: 'seed', t: 'seed', v: 6, label: 'Semente' },
+    ],
+    body: `
+      vec3 q = P + SEED*0.1; float al, ac1, ac2;
+      if (p_mode < 0.5) { al = q.x; ac1 = q.y; ac2 = q.z; }
+      else if (p_mode < 1.5) { al = q.y; ac1 = q.x; ac2 = q.z; }
+      else if (p_mode < 2.5) { al = q.z; ac1 = q.x; ac2 = q.y; }
+      else if (p_mode < 3.5) { vec3 an = abs(N); vec2 pp = an.x > an.y && an.x > an.z ? q.zy : (an.y > an.z ? q.xz : q.xy); al = atan(pp.y, pp.x) * 0.5; ac1 = length(pp); ac2 = 0.0; }
+      else if (p_mode < 4.5) { al = UV.x*2.0; ac1 = UV.y*2.0; ac2 = 0.0; }
+      else { al = UV.y*2.0; ac1 = UV.x*2.0; ac2 = 0.0; }
+      float n = snoise(vec3(al / p_len, ac1 * p_density, ac2 * p_density)) * 0.6 + snoise(vec3(al / p_len * 0.5 + 3.0, ac1 * p_density * 0.35, ac2 * p_density * 0.35)) * 0.4;
+      n *= p_contrast;
+      float pt = mix(1.0, smoothstep(0.2, 0.8, fbm01(q*2.0 + SEED, 3)), p_patches);
+      float t = clamp(0.5 + n * 0.5 * pt + (p_balance - 0.5) * 0.4, 0.0, 1.0);
+      vec3 col = t > 0.5 ? mix(vec3(0.5), p_light, (t - 0.5) * 2.0) : mix(p_dark, vec3(0.5), t * 2.0);
       return vec4(col, 1.0);`,
   },
   camo: {
@@ -728,7 +845,7 @@ export const EDGE_PARAMS = [
 export const EDGE_GENS = new Set(['dirt', 'rust', 'dust', 'moss', 'grunge', 'edgewear', 'peel', 'snow', 'burn']);
 
 export const MASK_ORDER = ['m_edges', 'm_cavity', 'm_ao', 'm_dir', 'm_height', 'm_streak', 'm_noise', 'm_hp', 'dirt', 'rust', 'dust', 'edgewear', 'grunge', 'scratches', 'moss', 'snow', 'peel', 'burn'];
-export const GEN_ORDER = ['hpdetail', 'light', 'hdr', 'metal', 'burn', 'peel', 'camo', 'wood', 'fabric', 'moss', 'snow', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
+export const GEN_ORDER = ['hpdetail', 'light', 'hdr', 'metal', 'diag', 'brushed', 'burn', 'peel', 'camo', 'wood', 'fabric', 'moss', 'snow', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
 
 export function defaultParams(type) {
   const g = GENERATORS[type]; const o = {};
