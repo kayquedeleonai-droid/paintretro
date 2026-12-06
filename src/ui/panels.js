@@ -326,8 +326,11 @@ export function buildUI(A) {
   };
   U.refreshToolOpts = () => {
     toolOpts.innerHTML = ''; const t = A.S.tool; const B = A.S.brush;
-    const add = (...els) => toolOpts.append(...els);
+    const add = (...els) => toolOpts.append(...els.filter(Boolean));
     if (t === 'fill') add(h('span.tl', {}, 'Preencher'), seg([['Peça', 0, 'box'], ['Ilha UV', 2, 'square-dashed-mouse-pointer'], ['Face', 3, 'triangle'], ['Material', 4, 'layers-2'], ['Seleção', 1, 'scan-eye']], A.S.fillMode, (v) => { A.S.fillMode = v; }));
+    else if (t === 'select') add(h('span.tl', {}, 'Selecionar'), seg([['Peça inteira', 0, 'box', 'Seleciona o objeto todo'], ['Ilha UV', 2, 'square-dashed-mouse-pointer', 'Seleciona só o pedaço da UV clicado (no 3D ou na vista 2D): a pintura fica presa nele']], A.S.selMode || 0, (v) => { A.S.selMode = v; U.refreshToolOpts(); }),
+      h('span.tl', {}, (A.S.selMode || 0) === 2 ? 'Clique = ilha · Shift soma · Ctrl tira · Ctrl+D limpa' : 'Shift soma peças · duplo clique isola'),
+      A.tex?.selOn ? h('button.chip', { onclick: () => A.deselect() }, icon('x'), 'Limpar seleção') : null);
     else if (t === 'gradient') add(h('span.tl', {}, 'Gradiente'), seg([['Linear', 0, 'move-right'], ['Radial', 1, 'circle-dot']], A.S.gradRadial ? 1 : 0, (v) => { A.S.gradRadial = !!v; }), h('span.tl', {}, 'cor 1 → cor 2'));
     else if (t === 'lasso' || A.tex.selOn) {
       if (t === 'lasso') add(h('span.tl', {}, 'Laço'), toggle('Atravessar o modelo', !!A.S.lassoThrough, (v) => { A.S.lassoThrough = v; }, 'scan-eye'));

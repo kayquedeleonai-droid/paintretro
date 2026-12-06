@@ -50,6 +50,21 @@ export class Selection {
     });
   }
 
+  // UV island → selection. op: 0 new, 1 add, 2 subtract
+  island(tex, id, op) {
+    const g = this.gpu; const size = tex.size;
+    if (!tex.selRT) { tex.selRT = g.rt(size, size, tex.nOpts); g.fill(tex.selRT, [0, 0, 0, 1]); }
+    if (!this.islMat) this.islMat = new THREE.ShaderMaterial({
+      vertexShader: 'attribute float islandId; varying float vIsl; void main(){ vIsl = islandId; gl_Position = vec4(uv*2.0-1.0, 0.0, 1.0); }',
+      fragmentShader: 'uniform float uId; uniform float uVal; varying float vIsl; void main(){ if (abs(vIsl - uId) > 0.5) discard; gl_FragColor = vec4(vec3(uVal), 1.0); }',
+      uniforms: { uId: { value: 0 }, uVal: { value: 1 } }, side: THREE.DoubleSide, depthTest: false, depthWrite: false,
+    });
+    if (op === 0) g.fill(tex.selRT, [0, 0, 0, 1]);
+    this.islMat.uniforms.uId.value = id; this.islMat.uniforms.uVal.value = op === 2 ? 0 : 1;
+    g.runUV(this.islMat, tex.selRT, false);
+    tex.selOn = true; tex.dirty = true;
+  }
+
   // points: [[x,y]] region-local, y top-down. op: 0 new, 1 add, 2 subtract, 3 invert
   apply(tex, ctx, points, op, through, partsTex) {
     const g = this.gpu; const size = tex.size;

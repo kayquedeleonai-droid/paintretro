@@ -974,6 +974,15 @@ class App {
       this.pickColorAt(reg);
     } else if (tool === 'select') {
       const hit = vp.pickAt(reg);
+      if (this.S.selMode === 2) {
+        // select UV islands (the pieces of the UV layout) as a paint selection: Shift adds, Ctrl/Alt removes
+        if (!hit) { if (!e.shiftKey) this.deselect(); return; }
+        const isl = this.model.geometry.attributes.islandId.getX(hit.faceRef.a);
+        const op = e.ctrlKey || e.altKey ? 2 : e.shiftKey ? 1 : 0;
+        const before = this.snapshotSel(); this.selection.island(this.tex, isl, op); this.afterSel(before, 'Selecionar ilha UV');
+        toast(op === 2 ? 'Ilha removida da seleção' : 'Ilha selecionada: só ela recebe tinta · Shift soma · Ctrl tira · Ctrl+D limpa', 'ok', 2500);
+        return;
+      }
       this.selectPart(hit ? hit.part : null, e.shiftKey || e.ctrlKey);
     }
   }
