@@ -390,3 +390,5 @@ input, select { font: inherit; color: inherit; }
 .texitem:hover { border-color: var(--acc); transform: translateY(-1px); }
 .texitem span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .texthumb { width: 100%; aspect-ratio: 1; border-radius: 6px; background: #1b1d22; display: block; }
+
+.layer.multi { background: rgba(94,230,217,.08); box-shadow: inset 2px 0 0 var(--acc); }

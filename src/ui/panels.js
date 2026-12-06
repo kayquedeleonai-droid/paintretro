@@ -457,11 +457,18 @@ export function buildUI(A) {
       nm.addEventListener('dblclick', (e) => { e.stopPropagation(); startEdit(); });
       const blendName = L.type === 'adjust' ? 'Ajuste' : (BLEND_MODES.find((b) => b[1] === L.blend)?.[0] || 'Normal');
       const chev = L.type === 'group' ? h('div.chev', { onclick: (e) => { e.stopPropagation(); L.collapsed = !L.collapsed; U.refreshLayers(); } }, icon(L.collapsed ? 'chevron-right' : 'chevron-down')) : null;
-      const row = h('div.layer' + (on ? '.on' : '') + (L.visible ? '' : '.hid') + (depth === 1 ? '.child' : depth >= 2 ? '.child2' : ''), { draggable: 'true', onclick: () => { if (T.activeId === L.id && (L.mask || !T.editMask)) return; T.activeId = L.id; if (!L.mask) T.editMask = false; U.refreshLayers(); }, ondblclick: (e) => { if (!e.target.closest('button, .thumb, .chev')) U.renameLayer(L); } },
+      const multi = A.layerSel && A.layerSel.size > 1 && A.layerSel.has(L.id);
+      const row = h('div.layer' + (on ? '.on' : '') + (multi ? '.multi' : '') + (L.visible ? '' : '.hid') + (depth === 1 ? '.child' : depth >= 2 ? '.child2' : ''), { draggable: 'true', onclick: (e) => {
+            // Ctrl+click: add/remove from the selection · Shift+click: range · click: just this one
+            if (e.ctrlKey || e.metaKey) { const s = A.layerSel && A.layerSel.size ? A.layerSel : new Set([T.activeId]); if (s.has(L.id) && s.size > 1) { s.delete(L.id); if (T.activeId === L.id) T.activeId = [...s].pop(); } else { s.add(L.id); T.activeId = L.id; } A.layerSel = s; U.refreshLayers(); U.refreshProps(); return; }
+            if (e.shiftKey && T.activeId != null) { const vis = [...layersEl.querySelectorAll('.layer')].map((r) => +r.dataset.id); const a = vis.indexOf(T.activeId), b = vis.indexOf(L.id); if (a >= 0 && b >= 0) { const [i0, i1] = a < b ? [a, b] : [b, a]; A.layerSel = new Set(vis.slice(i0, i1 + 1)); U.refreshLayers(); return; } }
+            const wasMulti = A.layerSel && A.layerSel.size > 1; A.layerSel = new Set([L.id]);
+            if (!wasMulti && T.activeId === L.id && (L.mask || !T.editMask)) return; T.activeId = L.id; if (!L.mask) T.editMask = false; U.refreshLayers(); }, ondblclick: (e) => { if (!e.target.closest('button, .thumb, .chev')) U.renameLayer(L); } },
         ib(L.visible ? 'eye' : 'eye-off', 'Mostrar/esconder', (e) => { e.stopPropagation(); A.setLayerProp(L, 'visible', !L.visible, L.visible); }, { class: 'sm eye' }),
         chev, thumb, maskThumb,
         h('div.meta', {}, nm, h('div.sub', {}, h('span', {}, blendName), h('span', {}, Math.round(L.opacity * 100) + '%'), on && T.editMask ? h('span', { style: { color: 'var(--acc)' } }, '· máscara') : null)));
-      row.addEventListener('contextmenu', (e) => { e.preventDefault(); T.activeId = L.id; U.refreshLayers(); layerMenu({ clientX: e.clientX, clientY: e.clientY }, L); });
+      row.dataset.id = L.id;
+      row.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!(A.layerSel && A.layerSel.has(L.id))) A.layerSel = new Set([L.id]); T.activeId = L.id; U.refreshLayers(); layerMenu({ clientX: e.clientX, clientY: e.clientY }, L); });
       row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/layer', String(L.id)); e.dataTransfer.effectAllowed = 'move'; });
       row.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/layer')) { e.preventDefault(); row.classList.add('dragover'); } });
       row.addEventListener('dragleave', () => row.classList.remove('dragover'));
@@ -485,7 +492,8 @@ export function buildUI(A) {
   const layerMenu = (anchor, L) => menu(anchor, [
     { icon: 'pencil', label: 'Renomear (duplo clique)', run: () => U.renameLayer(L) },
     { icon: 'copy', label: 'Duplicar', run: () => A.duplicateLayer(L) },
-    { icon: 'folder-plus', label: 'Colocar num grupo novo', run: () => A.addGroup(true) },
+    { icon: 'folder-plus', label: (A.layerSel?.size > 1 ? `Agrupar ${A.layerSel.size} camadas` : 'Colocar num grupo novo'), key: 'Ctrl+G', run: () => A.groupSelected() },
+    ...(L.type === 'group' ? [{ icon: 'folder-x', label: 'Desfazer grupo', key: 'Ctrl+Shift+G', run: () => A.ungroupFolder(L) }] : []),
     ...(L.parent != null ? [{ icon: 'folder-output', label: 'Tirar do grupo', run: () => A.ungroupLayer(L) }] : []),
     ...(L.type === 'group' ? [{ icon: 'package', label: 'Salvar grupo como smart material', run: () => A.saveSmartMaterial?.(L) }] : []),
     { icon: 'paint-bucket', label: 'Preencher com a cor', run: () => A.fillLayer(false) },

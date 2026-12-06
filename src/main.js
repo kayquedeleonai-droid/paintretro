@@ -426,6 +426,7 @@ class App {
   // X (with the mouse over the layers panel) or Delete: removes the selected mask if it is in mask-edit mode, otherwise the layer/group
   deleteSelected() {
     const L = this.tex.active; if (!L) return;
+    const many = this.selectedLayers(); if (many.length > 1) { for (const l of [...many].reverse()) if (this.tex.layers.includes(l)) this.deleteLayer(l); this.layerSel = null; toast(`${many.length} camadas apagadas (Ctrl+Z desfaz)`); this.ui.refreshLayers(); return; }
     if (L.mask && this.tex.editMask) { this.removeMask(L); toast('Máscara apagada (Ctrl+Z desfaz)'); }
     else { this.deleteLayer(L); toast((L.type === 'group' ? 'Grupo' : 'Camada') + ' apagada (Ctrl+Z desfaz)'); }
     this.ui.refreshLayers();
@@ -605,6 +606,45 @@ class App {
       h('div.chips', { style: { marginTop: '12px' } },
         h('button.chip', { onclick: () => { md.close(); this.saveSmartMaterial(null); } }, icon('package-plus'), 'Salvar tudo como smart material'),
         h('button.chip', { onclick: () => { md.close(); this.importSmartMaterial(); } }, icon('upload'), 'Importar .json'))) });
+  }
+
+  // ---- multi-selection of layers (Ctrl+click toggles, Shift+click range) ----
+  selectedLayers() {
+    const T = this.tex; const ids = this.layerSel && this.layerSel.size ? this.layerSel : new Set([T.activeId]);
+    return T.layers.filter((l) => ids.has(l.id));
+  }
+  // Ctrl+G: put the selected layers (or the active one) in a new folder, keeping their order
+  groupSelected() {
+    const T = this.tex; if (!this.model) return;
+    let sel = this.selectedLayers(); if (!sel.length) return;
+    const ancestorSelected = (l) => { let p = l.parent; while (p != null) { if (sel.some((x) => x.id === p)) return true; p = T.layers.find((x) => x.id === p)?.parent ?? null; } return false; };
+    sel = sel.filter((l) => !ancestorSelected(l));
+    const snap = T.layers.map((l) => [l, l.parent]);
+    const top = sel[sel.length - 1]; const parent = top.parent ?? null;
+    const blocks = sel.map((l) => (l.type === 'group' ? [...T.descendants(l), l] : [l]));
+    const moving = new Set(blocks.flat());
+    const anchorIdx = T.layers.indexOf(top) - [...moving].filter((l) => T.layers.indexOf(l) < T.layers.indexOf(top)).length;
+    const rest = T.layers.filter((l) => !moving.has(l));
+    const G = T.createLayer('group', null, { name: 'Grupo' }); G.parent = parent; G._parentSet = true;
+    for (const l of sel) l.parent = G.id;
+    const ordered = blocks.flat().sort((a, b) => T.layers.indexOf(a) - T.layers.indexOf(b));
+    rest.splice(anchorIdx, 0, ...ordered, G);
+    T.layers = rest; T.activeId = G.id; this.layerSel = new Set([G.id]); T.changed();
+    const after = T.layers.map((l) => [l, l.parent]);
+    const restore = (st) => { T.layers = st.map(([l]) => l); st.forEach(([l, p]) => { l.parent = p; }); T.changed(); this.ui.refreshLayers(); };
+    this.pushStruct('Agrupar (Ctrl+G)', () => restore(snap), () => restore(after));
+    this.dirtyDoc(); this.ui.refreshLayers(); this.ui.refreshProps();
+    toast(`${sel.length} camada(s) agrupada(s) · duplo clique no nome para renomear · Ctrl+Shift+G desfaz o grupo`, 'ok', 3500);
+    setTimeout(() => this.ui.renameLayer(G), 50);
+  }
+  ungroupFolder(G) {
+    const T = this.tex; const snap = T.layers.map((l) => [l, l.parent]);
+    for (const c of T.childrenOf(G.id)) c.parent = G.parent ?? null;
+    T.layers = T.layers.filter((l) => l !== G); T.activeId = T.layers[T.layers.length - 1]?.id; T.changed();
+    const after = T.layers.map((l) => [l, l.parent]);
+    const restore = (st) => { T.layers = st.map(([l]) => l); st.forEach(([l, p]) => { l.parent = p; }); T.changed(); this.ui.refreshLayers(); };
+    this.pushStruct('Desagrupar', () => restore(snap), () => restore(after));
+    this.dirtyDoc(); this.ui.refreshLayers(); toast('Grupo desfeito');
   }
 
   addGroup(wrapActive) {
@@ -1116,6 +1156,7 @@ class App {
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
       if (mod && k === 'y') { e.preventDefault(); this.redo(); return; }
       if (mod && k === 'd') { e.preventDefault(); this.deselect(); return; }
+      if (mod && k === 'g') { e.preventDefault(); e.shiftKey ? (this.tex.active?.type === 'group' && this.ungroupFolder(this.tex.active)) : this.groupSelected(); return; }
       if (mod && e.shiftKey && k === 'i') { e.preventDefault(); this.invertSel(); return; }
       if (mod && k === 's') { e.preventDefault(); this.saveProject(e.shiftKey); return; }
       if (mod && k === 'e') { e.preventDefault(); this.ui.openExport(); return; }
