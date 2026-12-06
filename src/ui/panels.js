@@ -354,7 +354,11 @@ export function buildUI(A) {
       ib('plus', 'Nova camada de pintura|Ctrl+Shift+N', () => A.addLayer('paint'), { class: 'sm' }),
       ib('sparkles', 'Adicionar gerador', addGenMenu, { class: 'sm' }),
       ib('sun', 'Luz estilizada: camada pronta ou pintável', (e) => menu(e.currentTarget, [
-        { icon: 'sun', label: 'Luz estilizada (camada pronta)', run: () => A.addLayer('gen', 'light') },
+        { icon: 'sun', label: 'Sol (direcional)', run: () => A.addLayer('gen', 'light', { name: 'Luz · sol' }) },
+        { icon: 'lightbulb', label: 'Pontual (lâmpada)', run: () => A.addLayer('gen', 'light', { name: 'Luz · pontual', params: { ltype: 1, el: 30, light: '#ffd79a', fill: 0.35 }, opacity: 0.7 }) },
+        { icon: 'flashlight', label: 'Spot (cone)', run: () => A.addLayer('gen', 'light', { name: 'Luz · spot', params: { ltype: 2, el: 55, cone: 28, light: '#fff6dc', fill: 0.35 }, opacity: 0.75 }) },
+        { icon: 'rectangle-horizontal', label: 'Retangular (janela/painel)', run: () => A.addLayer('gen', 'light', { name: 'Luz · retangular', params: { ltype: 3, el: 20, light: '#dff3ff', fill: 0.35 }, opacity: 0.7 }) },
+        { icon: 'arrow-up-from-line', label: 'Só luz de baixo (anti-preto)', run: () => A.addLayer('gen', 'light', { name: 'Luz de baixo', params: { ltype: 0, el: -60, light: '#9a96a6', mid: '#86817c', shadow: '#86817c', rim: 0, spec: 0, fill: 0.8, floorV: 1 }, opacity: 0.8 }) },
         '-',
         { icon: 'sun-medium', label: 'Pintar luz (máscara preta)', run: () => A.quickLight('light') },
         { icon: 'moon', label: 'Pintar sombra (máscara preta)', run: () => A.quickLight('shadow') },

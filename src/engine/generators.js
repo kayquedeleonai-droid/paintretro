@@ -13,13 +13,21 @@ export const GENERATORS = {
   },
   light: {
     name: 'Luz estilizada', icon: 'sun', blend: 3, opacity: 0.85,
-    desc: 'Luz limpa de cel-shading gravada na cor: rampa de 3 tons, terminador nítido, rim light e brilho estilizado. No modo Sobrepor, meio-tom cinza = cor original.',
+    desc: 'Luz limpa de cel-shading gravada na cor: sol, pontual, spot ou retangular, com terminador nítido, rim, brilho e luz de baixo (para o modelo nunca ficar preto por baixo, como nos assets do AC). No modo Sobrepor, meio-tom cinza = cor original.',
     params: [
+      { k: 'ltype', t: 'select', v: 0, options: ['Sol (direcional)', 'Pontual (lâmpada)', 'Spot (cone)', 'Retangular (janela/painel)'], label: 'Tipo de luz' },
       { k: 'light', t: 'color', v: '#fff1cf', label: 'Luz' },
       { k: 'mid', t: 'color', v: '#86817c', label: 'Meio-tom' },
       { k: 'shadow', t: 'color', v: '#2c2640', label: 'Sombra' },
       { k: 'az', t: 'range', v: -45, min: -180, max: 180, step: 1, label: 'Direção', unit: '°' },
-      { k: 'el', t: 'range', v: 45, min: -10, max: 90, step: 1, label: 'Altura', unit: '°' },
+      { k: 'el', t: 'range', v: 45, min: -90, max: 90, step: 1, label: 'Altura', unit: '°' },
+      { k: 'dist', t: 'range', v: 1.6, min: 0.2, max: 5, step: 0.01, label: 'Distância (pontual/spot/ret.)' },
+      { k: 'range', t: 'range', v: 3, min: 0.3, max: 8, step: 0.01, label: 'Alcance' },
+      { k: 'cone', t: 'range', v: 30, min: 3, max: 85, step: 1, label: 'Abertura do spot', unit: '°' },
+      { k: 'rw', t: 'range', v: 0.8, min: 0.05, max: 3, step: 0.01, label: 'Largura do retângulo' },
+      { k: 'rh', t: 'range', v: 0.5, min: 0.05, max: 3, step: 0.01, label: 'Altura do retângulo' },
+      { k: 'rrot', t: 'range', v: 0, min: -180, max: 180, step: 1, label: 'Giro do retângulo', unit: '°' },
+      { k: 'edgeS', t: 'range', v: 0.15, min: 0, max: 1, step: 0.01, label: 'Borda do cone/retângulo' },
       { k: 'term', t: 'range', v: 0.15, min: -0.8, max: 0.8, step: 0.01, label: 'Posição do terminador' },
       { k: 'hard', t: 'range', v: 0.75, min: 0, max: 1, step: 0.01, label: 'Dureza do terminador' },
       { k: 'midW', t: 'range', v: 0.35, min: 0, max: 1, step: 0.01, label: 'Largura do meio-tom' },
@@ -29,24 +37,74 @@ export const GENERATORS = {
       { k: 'spec', t: 'range', v: 0.25, min: 0, max: 1, step: 0.01, label: 'Brilho estilizado' },
       { k: 'specS', t: 'range', v: 0.12, min: 0.01, max: 0.6, step: 0.01, label: 'Tamanho do brilho' },
       { k: 'ao', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Oclusão' },
+      { k: 'fill', t: 'range', v: 0.6, min: 0, max: 1, step: 0.01, label: 'Luz de baixo (rebatida)' },
+      { k: 'fillC', t: 'color', v: '#6f6a78', label: 'Cor da luz de baixo' },
+      { k: 'fillW', t: 'range', v: 0.55, min: 0.05, max: 1, step: 0.01, label: 'Alcance da luz de baixo' },
+      { k: 'bAmt', t: 'range', v: 0.45, min: 0, max: 1, step: 0.01, label: 'Pinceladas: intensidade' },
+      { k: 'bL', t: 'range', v: 0.7, min: 0, max: 1, step: 0.01, label: 'Pinceladas na luz' },
+      { k: 'bM', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Pinceladas no meio-tom' },
+      { k: 'bS', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Pinceladas na sombra' },
+      { k: 'bTerm', t: 'range', v: 0.35, min: 0, max: 1, step: 0.01, label: 'Terminador pincelado' },
+      { k: 'bScale', t: 'range', v: 10, min: 1, max: 40, step: 0.1, label: 'Tamanho das pinceladas' },
+      { k: 'bLen', t: 'range', v: 5, min: 1, max: 10, step: 0.1, label: 'Comprimento das pinceladas' },
+      { k: 'bAng', t: 'range', v: 35, min: -90, max: 90, step: 1, label: 'Ângulo das pinceladas', unit: '°' },
+      { k: 'grain', t: 'range', v: 0.15, min: 0, max: 1, step: 0.01, label: 'Ruído fino' },
+      { k: 'floorV', t: 'range', v: 0.25, min: 0, max: 1, step: 0.01, label: 'Sombra mínima (nunca preto)' },
     ],
     body: `
-      vec3 L = dirFromAngles(p_az, p_el);
-      float d = dot(N, L);
+      vec3 Ldir = dirFromAngles(p_az, p_el);
+      vec3 L = Ldir; float att = 1.0; float beam = 1.0;
+      if (p_ltype > 0.5) {
+        vec3 LP = Ldir * p_dist;
+        if (p_ltype > 2.5) {
+          // rectangle facing the model centre: closest point on the rectangle, soft-edged beam
+          vec3 fw = -Ldir; vec3 up0 = abs(fw.y) > 0.95 ? vec3(0.0,0.0,1.0) : vec3(0.0,1.0,0.0);
+          vec3 ax = normalize(cross(up0, fw)); vec3 ay = cross(fw, ax);
+          float cr = cos(radians(p_rrot)), sr = sin(radians(p_rrot));
+          vec3 rx = ax*cr + ay*sr, ry = -ax*sr + ay*cr;
+          vec3 q = P - LP; float lx = dot(q, rx), ly = dot(q, ry), lz = dot(q, fw);
+          vec3 cp = LP + rx*clamp(lx, -p_rw*0.5, p_rw*0.5) + ry*clamp(ly, -p_rh*0.5, p_rh*0.5);
+          L = normalize(cp - P);
+          float e = max(p_edgeS, 0.001) * 0.5 * max(lz, 0.05) + 0.001;
+          beam = (1.0 - smoothstep(p_rw*0.5, p_rw*0.5 + e + p_edgeS*0.3, abs(lx))) * (1.0 - smoothstep(p_rh*0.5, p_rh*0.5 + e + p_edgeS*0.3, abs(ly))) * step(0.0, lz);
+          att = clamp(1.0 - max(lz, 0.0) / p_range, 0.0, 1.0);
+        } else {
+          vec3 v = LP - P; float dd = length(v); L = v / max(dd, 1e-4);
+          att = clamp(1.0 - dd / p_range, 0.0, 1.0);
+          if (p_ltype > 1.5) { float ca = dot(-L, -Ldir); float c0 = cos(radians(p_cone)); float sft = max(p_edgeS, 0.002) * (1.0 - c0 + 0.05);
+            beam = smoothstep(c0 - sft, c0 + sft, ca); }
+        }
+      }
       float sw = mix(0.6, 0.01, p_hard);
+      // brush strokes: stretched noise along a direction, stepped a little so it reads as dabs of paint, not smoke
+      float ba = radians(p_bAng); vec3 bd = normalize(vec3(cos(ba), sin(ba), 0.3)); vec3 bu = normalize(cross(bd, vec3(0.0,0.0,1.0) + vec3(0.001))); vec3 bw = cross(bd, bu);
+      vec3 bq = P * p_bScale; vec3 br = vec3(dot(bq, bd) / p_bLen, dot(bq, bu), dot(bq, bw));
+      float bn = 0.65 * fbm01(br + SEED, 3) + 0.35 * fbm01(br * vec3(1.0, 2.7, 2.7) + SEED * 1.7, 2); bn = clamp((bn - 0.5) * 3.2 + 0.5, 0.0, 1.0); bn = floor(bn * 4.0 + 0.5) / 4.0;
+      float bv = (bn - 0.5) * 2.0;
+      float gn = (fbm01(P * 220.0 + SEED * 3.1, 2) - 0.5) * 2.0;
+      float k = beam * smoothstep(0.0, 0.25 + 0.35*(1.0 - p_hard), att);
+      float d = (p_ltype > 0.5 ? dot(N, L) : mix(-1.0, dot(N, L), k)) + bv * p_bTerm * p_bAmt * 0.3;
       float lit = smoothstep(p_term - sw, p_term + sw, d);
       float midE = p_term + p_midW*(1.0 - p_term);
       float hi = smoothstep(midE - sw, midE + sw, d);
-      if(p_steps > 0.5){ float t = clamp((d - p_term)/(1.0 - p_term), 0.0, 1.0); float q = floor(t*(p_steps+1.0))/(p_steps+1.0); hi = mix(hi, q, 0.6)*lit; }
+      if(p_steps > 0.5){ float t = clamp((d - p_term)/(1.0 - p_term), 0.0, 1.0); float qq = floor(t*(p_steps+1.0))/(p_steps+1.0); hi = mix(hi, qq, 0.6)*lit; }
       vec3 col = mix(p_shadow, p_mid, lit);
       col = mix(col, p_light, hi);
+      float wz = p_bL * hi + p_bM * lit * (1.0 - hi) + p_bS * (1.0 - lit);
+      col = clamp(col * (1.0 + bv * wz * p_bAmt * 0.32) + gn * p_grain * 0.05, 0.0, 1.0);
       float ao = mix(1.0, smoothstep(0.25, 0.85, AO), p_ao);
       col = mix(p_shadow, col, ao);
-      vec3 Lb = normalize(vec3(-L.x, 0.35, -L.z) + 1e-4);
-      float rimM = smoothstep(1.0 - p_rimW, 1.0 - p_rimW + sw*0.5 + 0.01, dot(N, Lb));
+      vec3 Lb = normalize(vec3(-Ldir.x, 0.35, -Ldir.z) + 1e-4);
+      float rimM = smoothstep(1.0 - p_rimW, 1.0 - p_rimW + sw*0.5 + 0.01, dot(N, Lb)) * (p_ltype > 0.5 ? k : 1.0);
       col = mix(col, p_light, rimM * p_rim);
-      float sp = smoothstep(1.0 - p_specS, 1.0 - p_specS + sw*0.2 + 0.005, dot(N, normalize(L*1.3 + vec3(0.0,0.2,0.0))));
+      float sp = smoothstep(1.0 - p_specS, 1.0 - p_specS + sw*0.2 + 0.005, dot(N, normalize(L*1.3 + vec3(0.0,0.2,0.0)))) * k;
       col = mix(col, vec3(1.0), sp * p_spec);
+      // local lights (point / spot / rectangle) only add light where they reach: outside the beam stays neutral
+      if (p_ltype > 0.5) col = mix(p_mid, col, k * smoothstep(p_term - sw - 0.1, p_term + sw, d));
+      // bounce light from below: faces looking down never go fully black (AssaultCube style)
+      float fb = smoothstep(1.0 - p_fillW*1.6, 1.0 - p_fillW*1.6 + sw*0.6 + 0.05, -N.y) * mix(1.0, 0.6, AO < 0.5 ? 1.0 : 0.0);
+      col = mix(col, max(col, p_fillC), fb * p_fill);
+      col = max(col, mix(p_shadow, p_mid, p_floorV));
       return vec4(col, 1.0);`,
   },
   gradient: {
