@@ -283,7 +283,7 @@ input, select { font: inherit; color: inherit; }
 
 .toolopts { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); display: none; align-items: center; gap: 8px; padding: 5px 8px; background: rgba(15,16,20,.88); border: 1px solid var(--line2); border-radius: 11px; backdrop-filter: blur(8px); z-index: 4; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
 .toolopts .seg { background: transparent; border: 0; }
-.toolopts .seg button { padding: 0 8px; }
+.toolopts .seg button { padding: 0 8px; white-space: nowrap; }
 .toolopts .tl { color: var(--tx2); font-size: 11px; white-space: nowrap; }
 .toolopts .sl { width: 150px; margin: 0; }
 .toolopts .toggle { padding: 0; font-size: 11px; }

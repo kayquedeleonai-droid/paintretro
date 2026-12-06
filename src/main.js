@@ -980,6 +980,10 @@ class App {
         return;
       }
       if (this.drag) { this.dragMove(e); return; }
+      if (this.faceBox) { const F = this.faceBox; const rect = vp.renderer.domElement.getBoundingClientRect();
+        const x = e.clientX - rect.left - F.reg.r.x, y = e.clientY - rect.top; const [x0, y0] = F.pts[0];
+        if (!F.moved && Math.hypot(e.clientX - F.sx, e.clientY - F.sy) < 4) return;
+        F.moved = true; F.through = F.through || e.ctrlKey || e.metaKey; F.pts = [[x0, y0], [x, y0], [x, y], [x0, y]]; this.ui.showLasso(F); return; }
       if (this.lasso) { const rect = vp.renderer.domElement.getBoundingClientRect(); const L = this.lasso; const x = e.clientX - rect.left - L.reg.r.x, y = e.clientY - rect.top;
         if (L.rect) { const [x0, y0] = L.pts[0]; L.pts = [[x0, y0], [x, y0], [x, y], [x0, y]]; this.ui.showLasso(L); return; }
         const q = L.pts[L.pts.length - 1]; if (Math.hypot(x - q[0], y - q[1]) > 3) { L.pts.push([x, y]); this.ui.showLasso(L); } return; }
@@ -1015,6 +1019,7 @@ class App {
         this.pushStruct('Mover luz', () => set(G.before), () => set(after)); this.dirtyDoc(); return;
       }
       if (this.drag) { this.dragEnd(); return; }
+      if (this.faceBox) { const F = this.faceBox; this.faceBox = null; this.ui.showLasso(null); if (F.moved) this.fillFacesInRect(F); else this.fillAt(F.reg, 3); return; }
       if (this.lasso) { const L = this.lasso; this.lasso = null; this.ui.showLasso(null); this.applyLasso(L); return; }
       if (this.partHold) { this.partHold = null; this.particles.release(this.S.part); return; }
       if (this.stroking && this.stroke) this.endStroke();
@@ -1045,6 +1050,50 @@ class App {
     this.tex.fillParts(id, mode, this.S.restrict && this.anySelected());
     this.commitStroke(['Preencher peça', '', 'Preencher ilha UV', 'Preencher face', 'Preencher material'][mode] || 'Preencher');
   }
+  // Rectangle of faces: 3D = faces whose centre is inside the box (only the visible ones unless F.through),
+  // 2D = faces whose UV centre is inside the box. Filled in one undo step.
+  fillFacesInRect(F) {
+    const vp = this.viewport; const g = this.model.geometry; const r = F.reg.r;
+    const xs = F.pts.map((p) => p[0]), ys = F.pts.map((p) => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const P = g.attributes.position, UV = g.attributes.uv, PID = g.attributes.partId; const parts = this.model.parts;
+    const nT = P.count / 3; const pick = [];
+    const c = new THREE.Vector3(), q = new THREE.Vector3(), tmp = new THREE.Vector3();
+    const restrict = this.S.restrict && this.anySelected();
+    let a0, a1;
+    if (F.reg.kind === '2d') { a0 = vp.screenToUV(x0, r.h - y1); a1 = vp.screenToUV(x1, r.h - y0); }
+    const cam = vp.camera; vp.mesh?.updateMatrixWorld(); const M = vp.mesh?.matrixWorld;
+    const eps = (g.boundingSphere?.radius || 1) * 2e-3;
+    for (let t = 0; t < nT; t++) {
+      const part = parts[PID.getX(t * 3)]; if (!part?.visible || (restrict && !part.selected)) continue;
+      if (F.reg.kind === '2d') {
+        const u = (UV.getX(t * 3) + UV.getX(t * 3 + 1) + UV.getX(t * 3 + 2)) / 3, v = (UV.getY(t * 3) + UV.getY(t * 3 + 1) + UV.getY(t * 3 + 2)) / 3;
+        if (u >= a0.x && u <= a1.x && v >= a0.y && v <= a1.y) pick.push(t);
+        continue;
+      }
+      c.set(0, 0, 0); for (let k = 0; k < 3; k++) c.add(tmp.fromBufferAttribute(P, t * 3 + k)); c.multiplyScalar(1 / 3); if (M) c.applyMatrix4(M);
+      q.copy(c).project(cam); if (q.z > 1 || q.z < -1) continue;
+      const sx = (q.x * 0.5 + 0.5) * r.w, sy = (1 - (q.y * 0.5 + 0.5)) * r.h;
+      if (sx < x0 || sx > x1 || sy < y0 || sy > y1) continue;
+      if (!F.through) { const hit = vp.pick(sx, sy); if (!hit || (hit.face !== t && hit.point.distanceTo(c) > eps)) continue; }
+      pick.push(t);
+    }
+    if (!pick.length) return toast('Nenhuma face dentro do retângulo.' + (F.through ? '' : ' (Ctrl+arrastar inclui as faces de trás)'));
+    const info = this.ensureStrokeTarget(); if (!info) return;
+    const geo = new THREE.BufferGeometry();
+    for (const name of ['uv', 'partId', 'islandId', 'meshId']) {
+      const src = g.attributes[name]; if (!src) continue; const n = src.itemSize; const arr = new Float32Array(pick.length * 3 * n);
+      pick.forEach((t, i) => { for (let k = 0; k < 3 * n; k++) arr[i * 3 * n + k] = src.array[t * 3 * n + k]; });
+      geo.setAttribute(name, new THREE.BufferAttribute(arr, n));
+    }
+    geo.setAttribute('position', geo.attributes.uv ? new THREE.BufferAttribute(new Float32Array(pick.length * 9), 3) : undefined);
+    this.tex.beginLiveStroke(this.jitterColor(this.S.color), false);
+    this.tex.fillGeometry(geo, restrict);
+    geo.dispose();
+    this.commitStroke(`Preencher ${pick.length} faces`);
+    toast(`${pick.length} face(s) preenchida(s)`, 'ok', 1500);
+  }
+
   // UV island under the cursor → paint selection. op: 0 new, 1 add, 2 subtract
   selectIslandAt(reg, op) {
     const hit = this.viewport.pickAt(reg);
@@ -1109,6 +1158,8 @@ class App {
     } else if (tool === 'fill') {
       const mode = this.S.fillMode; // 0 part, 2 island, 3 face, 4 material, 1 selection
       if (mode === 1 || (e.shiftKey && this.anySelected())) { if (!this.anySelected()) return toast('Selecione peças primeiro (Q).'); this.fillLayer(true); return; }
+      // Face mode: click = one face, drag = rectangle of faces (Ctrl = also the hidden ones behind)
+      if (mode === 3) { this.faceBox = { reg, rect: true, pts: [[reg.x, reg.y]], sx: e.clientX, sy: e.clientY, through: e.ctrlKey || e.metaKey, moved: false }; return; }
       this.fillAt(reg, mode);
     } else if (tool === 'particles') {
       if (reg.kind !== '3d') return toast('Partículas funcionam no 3D.');

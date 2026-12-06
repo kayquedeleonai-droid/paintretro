@@ -328,7 +328,8 @@ export function buildUI(A) {
   U.refreshToolOpts = () => {
     toolOpts.innerHTML = ''; const t = A.S.tool; const B = A.S.brush;
     const add = (...els) => toolOpts.append(...els.filter(Boolean));
-    if (t === 'fill') add(h('span.tl', {}, 'Preencher'), seg([['Peça', 0, 'box'], ['Ilha UV', 2, 'square-dashed-mouse-pointer'], ['Face', 3, 'triangle'], ['Material', 4, 'layers-2'], ['Seleção', 1, 'scan-eye']], A.S.fillMode, (v) => { A.S.fillMode = v; }));
+    if (t === 'fill') add(h('span.tl', {}, 'Preencher'), seg([['Peça', 0, 'box'], ['Ilha UV', 2, 'square-dashed-mouse-pointer'], ['Face', 3, 'triangle'], ['Material', 4, 'layers-2'], ['Seleção', 1, 'scan-eye']], A.S.fillMode, (v) => { A.S.fillMode = v; U.refreshToolOpts(); }),
+      A.S.fillMode === 3 ? h('span.tl', {}, 'Clique = 1 face · arraste = retângulo · Ctrl+arraste = inclui as de trás') : null);
     else if (t === 'select') add(h('span.tl', {}, 'Selecionar'), seg([['Peça inteira', 0, 'box', 'Seleciona o objeto todo'], ['Ilha UV', 2, 'square-dashed-mouse-pointer', 'Seleciona só o pedaço da UV clicado (no 3D ou na vista 2D): a pintura fica presa nele']], A.S.selMode || 0, (v) => { A.S.selMode = v; U.refreshToolOpts(); }),
       h('span.tl', {}, (A.S.selMode || 0) === 2 ? 'Clique = ilha · Shift soma · Ctrl tira · Ctrl+D limpa' : 'Shift soma peças · duplo clique isola · Alt+clique = só a ilha UV'),
       A.tex?.selOn ? h('button.chip', { onclick: () => A.deselect() }, icon('x'), 'Limpar seleção') : null);
@@ -732,7 +733,7 @@ export function buildUI(A) {
     for (const [id, b] of Object.entries(toolBtns)) b.classList.toggle('on', A.S.tool === id);
     symB.classList.toggle('on', A.S.sym); restrictB.classList.toggle('on', A.S.restrict);
     U.refreshToolOpts?.();
-    const hints = { lasso: 'Laço · arraste para selecionar · Ctrl+D desmarca · Ctrl+Shift+I inverte', particles: 'Partículas · Escorrido: clique = escorre um pouco · segure = escorre até o fim da peça', stamp: 'Carimbo · clique e arraste: distância = tamanho, direção = rotação', clone: 'Clonar · Alt+clique define origem', blur: 'Desfocar · suaviza a pintura da camada', gradient: 'Gradiente · arraste da cor 1 até a cor 2', brush: 'Pincel · Alt+arrastar gira · Ctrl+arrastar tamanho · Shift+clique linha reta', eraser: 'Borracha · ponta da caneta Wacom também apaga', fill: 'Balde · clique numa peça · Alt+clique = só a ilha UV · Shift = peças selecionadas', picker: 'Conta-gotas · clique para pegar a cor', select: 'Selecionar · Shift adiciona · Alt+clique = só a ilha UV · duplo clique isola · H esconde' };
+    const hints = { lasso: 'Laço · arraste para selecionar · Ctrl+D desmarca · Ctrl+Shift+I inverte', particles: 'Partículas · Escorrido: clique = escorre um pouco · segure = escorre até o fim da peça', stamp: 'Carimbo · clique e arraste: distância = tamanho, direção = rotação', clone: 'Clonar · Alt+clique define origem', blur: 'Desfocar · suaviza a pintura da camada', gradient: 'Gradiente · arraste da cor 1 até a cor 2', brush: 'Pincel · Alt+arrastar gira · Ctrl+arrastar tamanho · Shift+clique linha reta', eraser: 'Borracha · ponta da caneta Wacom também apaga', fill: 'Balde · clique numa peça · Alt+clique = só a ilha UV · Shift = peças selecionadas · modo Face: arraste um retângulo', picker: 'Conta-gotas · clique para pegar a cor', select: 'Selecionar · Shift adiciona · Alt+clique = só a ilha UV · duplo clique isola · H esconde' };
     status.tool.textContent = hints[A.S.tool] || '';
   };
   U.refreshSwatches = () => { c1.style.background = A.S.color; c2.style.background = A.S.color2; };

@@ -506,6 +506,12 @@ export class TextureSet {
     this.gpu.runUV(this.partFillMat, this.strokeRT, true, [0, 0, 0, 0]);
   }
 
+  // Fill an arbitrary set of triangles (geometry with uv/partId/islandId/meshId) through the stroke buffer.
+  fillGeometry(geo, restrict = false) {
+    const u = this.partFillMat.uniforms; u.uParts.value = this.partsTex; u.uRestrict.value = restrict; u.uMode.value = -1; u.uPart.value = -1;
+    this.gpu.runUV(this.partFillMat, this.strokeRT, true, [0, 0, 0, 0], geo);
+  }
+
   // Build a mask from a list of IDs (parts / materials / UV islands): white where the ID is listed, black elsewhere.
   buildIdMask(ids, mode = 0) {
     const dst = this.gpu.rt(this.size, this.size, this.lOpts);
