@@ -23,6 +23,7 @@ import { bakeHighPoly } from './engine/bakehp.js';
 import { SMART_MATERIALS, userMaterials, saveUserMaterial, deleteUserMaterial } from './engine/smartmat.js';
 import { WORLD_UNIT } from './engine/painter.js';
 import { initPWA } from './pwa.js';
+import { UVPlacer } from './ui/uvplace.js';
 import { saveProjectZip, loadProjectBlob, autosave, findAutosave, recoverAutosave, newUid, saveVersion, loadVersion } from './engine/project.js';
 import { listVersions, deleteVersion, persistStorage } from './engine/storage.js';
 
@@ -53,6 +54,7 @@ class App {
     this.painter = new Painter(this.gpu);
     this.gradient = new GradientTool(this.gpu);
     this.particles = new ParticleSim(this);
+    this.uvPlacer = new UVPlacer(this);
     this.selection = new Selection(this.gpu);
     this.history = new History(() => this.ui.refreshHistory());
     this.tex.onChange = () => { this.ui.refreshLayers(); };
@@ -505,6 +507,10 @@ class App {
     else this.gpu.fill(this.tex.strokeRT, [1, 1, 1, 1]);
     this.commitStroke(erase ? 'Limpar' : 'Preencher');
   }
+  async placeImageOnUV() {
+    if (!this.model) return toast('Abra um modelo primeiro.');
+    const f = await pickFile('image/*'); if (f) this.uvPlacer.start(f);
+  }
   async importImageLayer() {
     if (!this.model) return toast('Abra um modelo primeiro.');
     const f = await pickFile('image/*'); if (!f) return;
@@ -632,7 +638,7 @@ class App {
     el.addEventListener('pointerdown', (e) => {
       if (!this.model) return;
       // clicks on overlay controls (tool options bar, view buttons) must not start a stroke or capture the pointer
-      if (e.target !== vp.renderer.domElement && e.target.closest?.('button, input, select, textarea, .toolopts, .vtools, .seg, .slider')) return;
+      if (e.target !== vp.renderer.domElement && e.target.closest?.('button, input, select, textarea, .toolopts, .vtools, .seg, .slider, .uvplace, .uvp-bar')) return;
       const reg = vp.regionAt(e.clientX, e.clientY); if (!reg) return;
       el.setPointerCapture(e.pointerId);
       const b = e.button;
@@ -928,6 +934,7 @@ class App {
       if (mod && k === 'o') { e.preventDefault(); this.openModelDialog(); return; }
       if (mod && e.shiftKey && k === 'n') { e.preventDefault(); this.addLayer('paint'); return; }
       if (mod) return;
+      if (this.uvPlace && (k === 'enter' || k === 'escape')) { e.preventDefault(); k === 'enter' ? this.uvPlace.apply() : this.uvPlace.cancel(); return; }
       if (k === 'escape' && this.idPick != null) { this.toggleIdPick(); return; }
       if (k === 'escape') { if (this.placeMode) { this.placeMode = null; this.ui.refreshProps(); toast('Modo de focos encerrado'); } return; }
       const b = this.S.brush;
@@ -1034,6 +1041,7 @@ class App {
       const ext = f.name.split('.').pop().toLowerCase();
       if (MODEL_EXTS.includes(ext)) this.askNewProject(f);
       else if (ext === 'paintretro' || ext === 'zip') this.openProject(f);
+      else if (f.type.startsWith('image/') && this.model && this.viewport.regionAt(e.clientX, e.clientY)?.kind === '2d') this.uvPlacer.start(f);
       else if (f.type.startsWith('image/')) { if (!this.model) return toast('Abra um modelo antes de importar imagens.'); const img = new Image(); img.src = URL.createObjectURL(f); await img.decode(); const L = this.addLayer('paint', null, { name: f.name.replace(/\.[^.]+$/, '') }); this.tex.uploadImage(img, L.content, true); L.rev++; this.tex.changed(); }
       else toast('Arquivo não suportado: ' + f.name, 'err');
     });
@@ -1117,6 +1125,7 @@ class App {
   loop() {
     requestAnimationFrame(this.loop);
     const t = this.tex;
+    if (this.uvPlace) this.uvPlace.sync();
     if (this.model && t.ready && this.partStroke) {
       if (this.particles.active) { const dabs = this.particles.step(this.S.part); if (dabs.length) { this.painter.queue.push(...dabs); } }
       else if (!this.partHold) { this.painter.flush(t.strokeRT, this.partsTex, this.maps, t.strokeColRT); this.partStroke = false; this.stroking = false; this.commitStroke('Partículas'); }

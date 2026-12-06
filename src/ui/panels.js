@@ -265,6 +265,7 @@ export function buildUI(A) {
     h('div.sep'),
     ib('git-compare', 'Antes/depois: marca o estado atual como "antes"', () => A.markBefore()),
     ib('images', 'Imagens de referência flutuantes', () => U.addReference()),
+    ib('image-plus', 'Imagem na UV: posicione uma textura (corda, placa, adesivo…) direto no mapa UV 2D. Também dá para arrastar a imagem para o painel UV.', () => A.placeImageOnUV()),
     h('div.sep'),
     ib('layout-panel-left', 'Mostrar/esconder painéis|Tab', () => { app.classList.toggle('zen'); A.viewport.resize(); }));
   const toolOpts = h('div.toolopts');
