@@ -12,12 +12,14 @@ import { loadModelBuffer, makeDemoModel, makeTilePlane, MODEL_EXTS } from './eng
 import { BRUSH_PRESETS, registerStamp, registerForgeStamp } from './engine/brushes.js';
 import { Forge } from './forge/editor.js';
 import { GENERATORS } from './engine/generators.js';
-import { h, icon, initTooltips, toast, modal, seg, toggle, pickFile, download, hex2rgb, menu } from './ui/dom.js';
+import { h, icon, initTooltips, toast, modal, seg, toggle, slider, pickFile, download, hex2rgb, menu } from './ui/dom.js';
 import { buildUI } from './ui/panels.js';
 import { buildLUT, applyLUT } from './ui/curve.js';
 import { envFromFile } from './engine/env.js';
 import { GradientTool } from './engine/tools.js';
 import { ParticleSim } from './engine/particles.js';
+import { Selection } from './engine/selection.js';
+import { bakeHighPoly } from './engine/bakehp.js';
 import { SMART_MATERIALS, userMaterials, saveUserMaterial, deleteUserMaterial } from './engine/smartmat.js';
 import { WORLD_UNIT } from './engine/painter.js';
 import { saveProjectZip, loadProjectBlob, autosave, findAutosave, recoverAutosave, newUid, saveVersion, loadVersion } from './engine/project.js';
@@ -50,6 +52,7 @@ class App {
     this.painter = new Painter(this.gpu);
     this.gradient = new GradientTool(this.gpu);
     this.particles = new ParticleSim(this);
+    this.selection = new Selection(this.gpu);
     this.history = new History(() => this.ui.refreshHistory());
     this.tex.onChange = () => { this.ui.refreshLayers(); };
     this.tex.onDisplayChanged = (t) => this.viewport.setMaps(t, this.tex.aoMap?.texture, this.tex.edgeMap?.texture);
@@ -178,6 +181,7 @@ class App {
     this.viewport.setModel(model, this.partsTex);
     await this.tex.init(size, model, this.partsTex, (t, p) => this.progress(t, p));
     this.viewport.setMaps(this.tex.display.texture, this.tex.aoMap.texture, this.tex.edgeMap.texture);
+    this.viewport.setSelection(null, false);
     if (defaultLayers) {
       const base = this.tex.createLayer('gen', 'fill', { name: 'Base', params: { color: '#8b8475' } }); this.tex.insertLayer(base);
       const light = this.tex.createLayer('gen', 'light'); this.tex.insertLayer(light);
@@ -576,6 +580,7 @@ class App {
         return;
       }
       if (this.drag) { this.dragMove(e); return; }
+      if (this.lasso) { const rect = vp.renderer.domElement.getBoundingClientRect(); const L = this.lasso; const x = e.clientX - rect.left - L.reg.r.x, y = e.clientY - rect.top; const q = L.pts[L.pts.length - 1]; if (Math.hypot(x - q[0], y - q[1]) > 3) { L.pts.push([x, y]); this.ui.showLasso(L); } return; }
       if (this.partHold && reg?.kind === '3d') { const now = performance.now(); if (now - this.partHold.t > 40) { this.partHold.t = now; this.particles.spawn(this.S.part.kind, reg, this.S.part); } return; }
       if (this.stroking && this.stroke) {
         const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
@@ -598,6 +603,7 @@ class App {
         nav = null; return;
       }
       if (this.drag) { this.dragEnd(); return; }
+      if (this.lasso) { const L = this.lasso; this.lasso = null; this.ui.showLasso(null); this.applyLasso(L); return; }
       if (this.partHold) { this.partHold = null; return; }
       if (this.stroking && this.stroke) this.endStroke();
     };
@@ -650,6 +656,9 @@ class App {
       const n = this.tex.size;
       if (!this.cloneOff) this.cloneOff = [Math.round((this.cloneSrc.x - uv.x) * n), Math.round((this.cloneSrc.y - uv.y) * n)];
       this.startStroke(reg, e, false, { mode: 'clone', cloneOff: this.cloneOff, label: 'Clonar' });
+    } else if (tool === 'lasso') {
+      this.lasso = { reg, pts: [[reg.x, reg.y]], op: e.shiftKey ? 1 : (e.ctrlKey || e.metaKey) ? 2 : 0 };
+      this.ui.showLasso(this.lasso);
     } else if (tool === 'stamp' || tool === 'gradient') {
       this.drag = { tool, reg, x0: reg.x, y0: reg.gy, sx: e.clientX, sy: e.clientY, x1: reg.x, y1: reg.gy };
       this.ui.showDragPreview(this.drag);
@@ -800,7 +809,7 @@ class App {
     const t = this.S.tool;
     this.ui.viewEl.style.cursor = t === 'picker' ? 'crosshair' : t === 'fill' ? 'cell' : t === 'select' ? 'pointer' : 'none';
     if (this.isBrushTool(t)) this.ui.viewEl.style.cursor = 'none';
-    if (t === 'stamp' || t === 'gradient') this.ui.viewEl.style.cursor = 'crosshair';
+    if (t === 'stamp' || t === 'gradient' || t === 'lasso') this.ui.viewEl.style.cursor = 'crosshair';
   }
 
   bindKeys() {
@@ -812,6 +821,8 @@ class App {
       if (e.key === 'F2') { e.preventDefault(); this.openForge(); return; }
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
       if (mod && k === 'y') { e.preventDefault(); this.redo(); return; }
+      if (mod && k === 'd') { e.preventDefault(); this.deselect(); return; }
+      if (mod && e.shiftKey && k === 'i') { e.preventDefault(); this.invertSel(); return; }
       if (mod && k === 's') { e.preventDefault(); this.saveProject(e.shiftKey); return; }
       if (mod && k === 'e') { e.preventDefault(); this.ui.openExport(); return; }
       if (mod && k === 'o') { e.preventDefault(); this.openModelDialog(); return; }
@@ -829,6 +840,7 @@ class App {
         case 'r': this.setTool('blur'); break;
         case 'd': this.setTool('gradient'); break;
         case 'k': this.setTool('stamp'); break;
+        case 'o': this.setTool('lasso'); break;
         case 'j': this.setTool('particles'); break;
         case 't': this.setTool('stamp'); this.ui.setLeftTab('text'); break;
         case 'm': this.S.sym = !this.S.sym; this.ui.refreshTools(); toast(this.S.sym ? 'Simetria X ligada' : 'Simetria desligada'); break;
@@ -842,6 +854,7 @@ class App {
         case '2': this.setLayout('split'); break;
         case '3': this.setLayout('2d'); break;
         case 'l': this.cycleLit(); break;
+        case 'v': this.toggleGray(); break;
         case 'w': this.viewport.mode.wire = !this.viewport.mode.wire; this.viewport.needsRender = true; this.ui.refreshView(); break;
         case 'p': this.tex.setNearestView(!this.tex.nearestView); this.ui.refreshView(); break;
         case 'h': if (!this.model) break; if (e.altKey) this.showAll(); else if (e.shiftKey) this.isolateSelected(); else this.hideSelected(); break;
@@ -852,6 +865,59 @@ class App {
     addEventListener('keyup', (e) => { if (e.key === ' ') this._space(false); });
   }
 
+  // ---------------- selection ----------------
+  applyLasso(L) {
+    if (L.pts.length < 3) { if (L.op === 0) this.deselect(); return; }
+    const before = this.snapshotSel();
+    this.selection.apply(this.tex, this.strokeCtx(L.reg), L.pts, L.op, this.S.lassoThrough, this.partsTex);
+    this.afterSel(before, 'Seleção');
+  }
+  snapshotSel() { const t = this.tex; if (!t.selRT) return { on: false, rt: null }; const rt = this.gpu.rt(t.size, t.size, t.nOpts); this.gpu.copy(t.selRT, rt); return { on: t.selOn, rt }; }
+  afterSel(before, label) {
+    const t = this.tex; const after = this.snapshotSel();
+    const set = (st) => { if (st.rt) { if (!t.selRT) t.selRT = this.gpu.rt(t.size, t.size, t.nOpts); this.gpu.copy(st.rt, t.selRT); } t.selOn = st.on; t.dirty = true; this.viewport.setSelection(t.selRT?.texture, t.selOn); this.ui.refreshToolOpts?.(); };
+    this.history.push({ label, undo: () => set(before), redo: () => set(after), dispose: () => { before.rt?.dispose(); after.rt?.dispose(); }, mem: t.size * t.size * 8 });
+    this.viewport.setSelection(t.selRT?.texture, t.selOn); this.ui.refreshToolOpts?.();
+  }
+  deselect() { if (!this.tex.selOn) return; const b = this.snapshotSel(); this.tex.selOn = false; this.afterSel(b, 'Desmarcar'); }
+  invertSel() { if (!this.model) return; const b = this.snapshotSel(); this.selection.apply(this.tex, this.strokeCtx({ kind: '3d', r: this.viewport.r3d }), [], 3, true, this.partsTex); this.afterSel(b, 'Inverter seleção'); }
+  selToMask() {
+    const L = this.tex.active; const t = this.tex; if (!L || !t.selOn) return toast('Faça uma seleção primeiro (laço, tecla O).');
+    if (!L.mask) this.addMask(0, L);
+    t.editMask = true; t.beginLiveStroke(new THREE.Vector3(1, 1, 1), false); this.gpu.fill(t.strokeRT, [1, 1, 1, 1]); this.commitStroke('Seleção → máscara');
+    this.deselect();
+  }
+
+  // ---------------- high-poly bake ----------------
+  bakeDialog() {
+    if (!this.model) return toast('Abra o modelo low-poly primeiro.');
+    if (this.model.tile) return toast('Bake de high-poly é para modelos 3D, não para textura tileável.');
+    let file = null, size = Math.min(2048, this.tex.size), dist = 4;
+    const fname = h('div.hint', {}, 'Nenhum arquivo escolhido');
+    const pick = h('button.btn.full', { onclick: async () => { const f = await pickFile(MODEL_EXTS.map((e) => '.' + e).join(',')); if (f) { file = f; fname.textContent = f.name; } } }, icon('folder-open'), 'Escolher high-poly (OBJ, FBX, GLB…)');
+    modal({ title: 'Bake do high-poly', icon: 'mountain', body: h('div', {},
+      h('div.hint', { style: { marginBottom: '10px' } }, 'O high-poly precisa estar na mesma posição e escala do low-poly (exporte os dois juntos do Blender). Não precisa de UV.'),
+      pick, h('div', { style: { margin: '6px 0 12px' } }, fname),
+      h('div.field', {}, h('label', {}, 'Resolução do bake'), seg([['512', 512], ['1K', 1024], ['2K', 2048]], size, (v) => { size = v; })),
+      slider({ label: 'Distância de busca (% do tamanho)', min: 0.5, max: 15, step: 0.1, value: dist, unit: '%', onInput: (v) => { dist = v; } }),
+      h('div.hint', { style: { marginTop: '8px' } }, 'Se faltar detalhe, aumente a distância. Se aparecerem manchas de outras partes, diminua.')),
+      actions: [{ label: 'Cancelar' }, { label: 'Fazer bake', icon: 'check', primary: true, run: () => { if (!file) { toast('Escolha o arquivo do high-poly.', 'err'); return true; } this.runBake(file, size, dist / 100 * 2); } }] });
+  }
+  async runBake(file, size, dist) {
+    try {
+      this.progress('Bake do high-poly…', 0.01);
+      const r = await bakeHighPoly(this, file, { size, dist }, (p) => this.progress(`Bake do high-poly… ${Math.round(p * 100)}%`, p));
+      const near = size === this.tex.size ? this.tex.near : this.baker.nearestMap(size);
+      this.tex.hpMap?.dispose(); this.tex.hpMap = this.tex.padded(r.raw, near, size); r.raw.dispose(); if (near !== this.tex.near) near.dispose();
+      this.tex.hpInfo = { size, dist, name: file.name };
+      for (const L of this.tex.layers) if (L.genType === 'hpdetail') this.tex.regenerate(L);
+      if (!this.tex.layers.some((L) => L.genType === 'hpdetail')) this.addLayer('gen', 'hpdetail');
+      this.progress(null); this.dirtyDoc(); this.ui.refreshLayers();
+      toast(`Bake pronto: ${Math.round(r.hits / Math.max(1, r.total) * 100)}% dos texels acharam o high-poly.`, 'ok', 6000);
+    } catch (e) { console.error(e); this.progress(null); toast('Erro no bake: ' + e.message, 'err', 7000); }
+  }
+
+  toggleGray() { const m = this.viewport.mode; m.gray = !m.gray; this.viewport.needsRender = true; this.ui.refreshView(); toast(m.gray ? 'Preto e branco: confira se as formas se leem só pelo valor.' : 'Cor normal'); }
   cycleLit() { const m = this.viewport.mode; m.lit = m.lit === 2 ? 0 : m.lit ? 2 : 1; this.viewport.needsRender = true; this.ui.refreshView(); toast(['Sem luz (como a textura sai)', 'Com luz', 'Modo AC: luz simples do jogo'][m.lit]); }
   setLayout(l) { this.viewport.setLayout(l); if (l !== '3d') this.viewport.fit2D(); this.ui.refreshView(); }
 

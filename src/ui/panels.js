@@ -32,6 +32,7 @@ export function buildUI(A) {
     { icon: 'circle-dot', label: 'Oclusão (AO)', run: () => { A.viewport.mode.mapView = 1; A.viewport.needsRender = true; U.refreshView(); } },
     { icon: 'square-dashed', label: 'Bordas (quina/cavidade)', run: () => { A.viewport.mode.mapView = 2; A.viewport.needsRender = true; U.refreshView(); } },
   ]));
+  const grayB = ib('contrast', 'Ver em preto e branco (checar valores)|V', () => A.toggleGray());
   const retroB = ib('gamepad-2', 'Prévia retrô (resolução/paleta da saída)', () => { A.tex.retro.enabled = !A.tex.retro.enabled; A.tex.makeDisplay(); A.tex.dirty = true; U.refreshView(); U.refreshOutput(); });
   const projName = h('div.projname');
   const saveState = h('div.savestate');
@@ -45,7 +46,7 @@ export function buildUI(A) {
       ib('history', 'Versões salvas', () => A.showVersions())),
     h('div.grp', {}, undoB, redoB),
     layoutSeg,
-    h('div.grp', {}, litB, wireB, pixB, mapB, retroB),
+    h('div.grp', {}, litB, grayB, wireB, pixB, mapB, retroB),
     h('button.btn.ghost', { onclick: () => A.openForge(), tip: 'Editor de nós de shapes procedurais' }, icon('hammer'), 'Forja'),
     (U.recB = ib('video', 'Gravar vídeo do processo (viewport)', () => A.toggleRecord())),
     h('div.spacer'), saveState, projName,
@@ -154,6 +155,9 @@ export function buildUI(A) {
     h('div.sec', {}, h('div.sec-h', {}, icon('package'), 'Smart materials', h('div.spacer'), ib('ellipsis', 'Mais (importar, salvos)', (e) => A.smartMenu(e.currentTarget), { class: 'sm' })),
       h('div.hint', { style: { marginBottom: '8px' } }, 'Aplica um material completo num grupo. Com peças selecionadas, vale só nelas.'),
       h('div.glib', {}, SMART_MATERIALS.map((m) => h('button.gitem', { onclick: () => A.applySmartMaterial(m) }, h('div.gi', {}, icon(m.icon)), h('div', {}, h('b', {}, m.name), h('small', {}, m.items.length + ' camadas')), h('div.add', {}, icon('plus')))))),
+    h('div.sec', {}, h('div.sec-h', {}, icon('mountain'), 'Bake do high-poly'),
+      h('div.hint', { style: { marginBottom: '8px' } }, A.tex.hpInfo ? `Bake atual: ${A.tex.hpInfo.name} (${A.tex.hpInfo.size}px)` : 'Transfere o relevo de um modelo detalhado para a textura, já como luz e sombra estilizadas.'),
+      h('button.btn.full', { onclick: () => A.bakeDialog() }, icon('mountain'), A.tex.hpInfo ? 'Refazer bake' : 'Carregar high-poly e fazer bake')),
     h('div.sec', {}, h('div.sec-h', {}, icon('sparkles'), 'Geradores')),
     h('div.sec', {}, h('div.hint', {}, 'Geradores criam uma camada procedural (como no Painter), mas a saída é cor pura. ', h('b', {}, 'Shift+clique'), ' cria com máscara preta: aí você pinta onde o efeito aparece.')),
     h('div.sec', {}, h('div.glib', {}, GEN_ORDER.map((k) => {
@@ -278,11 +282,21 @@ export function buildUI(A) {
       dragSvg.innerHTML = `<line x1="${X(d.x0)}" y1="${Y(d.y0)}" x2="${X(d.x1)}" y2="${Y(d.y1)}" stroke="#5ee6d9" stroke-width="2" stroke-dasharray="6 4"/><circle cx="${X(d.x0)}" cy="${Y(d.y0)}" r="6" fill="${A.S.color}" stroke="#fff"/><circle cx="${X(d.x1)}" cy="${Y(d.y1)}" r="6" fill="${A.S.color2}" stroke="#fff"/>` + (A.S.gradRadial ? `<circle cx="${X(d.x0)}" cy="${Y(d.y0)}" r="${len}" fill="none" stroke="#5ee6d9" stroke-dasharray="4 4"/>` : '');
     }
   };
+  U.showLasso = (L) => {
+    if (!L) { dragSvg.style.display = 'none'; return; }
+    dragSvg.style.display = 'block'; const r = L.reg.r;
+    dragSvg.innerHTML = `<polygon points="${L.pts.map(([x, y]) => `${r.x + x},${y}`).join(' ')}" fill="rgba(94,230,217,.12)" stroke="#5ee6d9" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  };
   U.refreshToolOpts = () => {
     toolOpts.innerHTML = ''; const t = A.S.tool; const B = A.S.brush;
     const add = (...els) => toolOpts.append(...els);
     if (t === 'fill') add(h('span.tl', {}, 'Preencher'), seg([['Peça', 0, 'box'], ['Ilha UV', 2, 'square-dashed-mouse-pointer'], ['Face', 3, 'triangle'], ['Material', 4, 'layers-2'], ['Seleção', 1, 'scan-eye']], A.S.fillMode, (v) => { A.S.fillMode = v; }));
     else if (t === 'gradient') add(h('span.tl', {}, 'Gradiente'), seg([['Linear', 0, 'move-right'], ['Radial', 1, 'circle-dot']], A.S.gradRadial ? 1 : 0, (v) => { A.S.gradRadial = !!v; }), h('span.tl', {}, 'cor 1 → cor 2'));
+    else if (t === 'lasso' || A.tex.selOn) {
+      if (t === 'lasso') add(h('span.tl', {}, 'Laço'), toggle('Atravessar o modelo', !!A.S.lassoThrough, (v) => { A.S.lassoThrough = v; }, 'scan-eye'));
+      if (A.tex.selOn) add(h('span.tl', { style: { color: 'var(--acc)' } }, 'Seleção ativa'), h('button.chip', { onclick: () => A.invertSel() }, icon('arrow-left-right'), 'Inverter'), h('button.chip', { onclick: () => A.selToMask() }, icon('square-split-horizontal'), 'Virar máscara'), h('button.chip', { onclick: () => A.deselect() }, icon('x'), 'Desmarcar'));
+      else add(h('span.tl', {}, 'Arraste para desenhar · Shift soma · Ctrl subtrai'));
+    }
     else if (t === 'particles') { const P = A.S.part; add(seg(PARTICLE_PRESETS.map(([n, k, ic]) => [n, k, ic]), P.kind, (v) => { P.kind = v; }),
       slider({ label: 'Qtde', min: 1, max: 20, step: 1, value: P.amount, onInput: (v) => { P.amount = v; } }),
       slider({ label: 'Comprimento', min: 10, max: 600, step: 1, value: P.life, onInput: (v) => { P.life = v; } }),
@@ -511,7 +525,7 @@ export function buildUI(A) {
     for (const [id, b] of Object.entries(toolBtns)) b.classList.toggle('on', A.S.tool === id);
     symB.classList.toggle('on', A.S.sym); restrictB.classList.toggle('on', A.S.restrict);
     U.refreshToolOpts?.();
-    const hints = { particles: 'Partículas · use o pincel atual (cor/forma). Segure para soltar mais.', stamp: 'Carimbo · clique e arraste: distância = tamanho, direção = rotação', clone: 'Clonar · Alt+clique define origem', blur: 'Desfocar · suaviza a pintura da camada', gradient: 'Gradiente · arraste da cor 1 até a cor 2', brush: 'Pincel · Alt+arrastar gira · Ctrl+arrastar tamanho · Shift+clique linha reta', eraser: 'Borracha · ponta da caneta Wacom também apaga', fill: 'Balde · clique numa peça (Shift = peças selecionadas)', picker: 'Conta-gotas · clique para pegar a cor', select: 'Selecionar · Shift adiciona · duplo clique isola · H esconde' };
+    const hints = { lasso: 'Laço · arraste para selecionar · Ctrl+D desmarca · Ctrl+Shift+I inverte', particles: 'Partículas · use o pincel atual (cor/forma). Segure para soltar mais.', stamp: 'Carimbo · clique e arraste: distância = tamanho, direção = rotação', clone: 'Clonar · Alt+clique define origem', blur: 'Desfocar · suaviza a pintura da camada', gradient: 'Gradiente · arraste da cor 1 até a cor 2', brush: 'Pincel · Alt+arrastar gira · Ctrl+arrastar tamanho · Shift+clique linha reta', eraser: 'Borracha · ponta da caneta Wacom também apaga', fill: 'Balde · clique numa peça (Shift = peças selecionadas)', picker: 'Conta-gotas · clique para pegar a cor', select: 'Selecionar · Shift adiciona · duplo clique isola · H esconde' };
     status.tool.textContent = hints[A.S.tool] || '';
   };
   U.refreshSwatches = () => { c1.style.background = A.S.color; c2.style.background = A.S.color2; };
@@ -520,7 +534,7 @@ export function buildUI(A) {
     const vp = A.viewport; if (!vp) return;
     layoutSeg.querySelectorAll('.ib').forEach((b) => b.classList.toggle('on', b.dataset.l === vp.layout));
     litB.classList.toggle('on', !!vp.mode.lit); litB.dataset.tip = ['Visualização: sem luz (clique: luz)', 'Visualização: com luz (clique: modo AC)', 'Visualização: modo AC (clique: sem luz)'][vp.mode.lit ? (vp.mode.lit === 2 ? 2 : 1) : 0] + '|L'; wireB.classList.toggle('on', vp.mode.wire); pixB.classList.toggle('on', !!A.tex.nearestView);
-    mapB.classList.toggle('on', vp.mode.mapView !== 0); retroB.classList.toggle('on', A.tex.retro.enabled);
+    grayB.classList.toggle('on', !!vp.mode.gray); mapB.classList.toggle('on', vp.mode.mapView !== 0); retroB.classList.toggle('on', A.tex.retro.enabled);
     U.recB?.classList.toggle('on', !!A.rec); if (U.recB) U.recB.style.color = A.rec ? '#ff5d5d' : '';
     labels.l3.style.display = vp.layout === '2d' ? 'none' : 'flex'; labels.l3.style.left = '12px';
     labels.l2.style.display = vp.layout === '3d' ? 'none' : 'flex'; labels.l2.style.left = vp.layout === 'split' ? (vp.r2d.x + 12) + 'px' : '12px';

@@ -43,7 +43,7 @@ export class Viewport {
       fragmentShader: `
         ${PARTS_FN}
         uniform sampler2D uMap; uniform sampler2D uAO; uniform sampler2D uEdge; uniform int uView; uniform int uLit; uniform bool uWire;
-        uniform vec3 uLight; uniform vec3 uCam; uniform float uHover; uniform bool uShowSel; uniform sampler2D uCompare; uniform float uSplit;
+        uniform vec3 uLight; uniform vec3 uCam; uniform float uHover; uniform bool uShowSel; uniform sampler2D uCompare; uniform float uSplit; uniform bool uGray; uniform sampler2D uSel; uniform bool uSelOn;
         varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vPart; varying vec3 vBary;
         void main(){
           vec4 st = partState(vPart);
@@ -63,6 +63,8 @@ export class Viewport {
             col += pow(max(dot(n,H),0.0), 40.0)*0.06*d;
             c = pow(col, vec3(1.0/2.2));
           }
+          if(uSelOn){ float sv = texture2D(uSel, vUv).r; c = mix(c*0.45 + vec3(0.02,0.05,0.06), c, sv); }
+          if(uGray){ float l = dot(c, vec3(0.299,0.587,0.114)); c = vec3(l); }
           if(uShowSel && st.b > 0.5){ c = mix(c, vec3(0.37,0.9,0.85), 0.25); }
           if(abs(vPart-uHover) < 0.5){ c = mix(c, vec3(0.5,0.95,0.9), 0.3); }
           if(uWire){ vec3 w = fwidth(vBary); vec3 a = smoothstep(vec3(0.0), w*1.2, vBary); float e = 1.0 - min(min(a.x,a.y),a.z); c = mix(c, vec3(0.0), e*0.55); }
@@ -71,7 +73,7 @@ export class Viewport {
       uniforms: {
         uParts: { value: null }, uMap: { value: null }, uAO: { value: null }, uEdge: { value: null }, uView: { value: 0 },
         uLit: { value: 0 }, uWire: { value: false }, uLight: { value: new THREE.Vector3(0.5, 0.8, 0.4).normalize() },
-        uCam: { value: new THREE.Vector3() }, uHover: { value: -1 }, uShowSel: { value: true }, uCompare: { value: null }, uSplit: { value: -1 },
+        uCam: { value: new THREE.Vector3() }, uHover: { value: -1 }, uShowSel: { value: true }, uCompare: { value: null }, uSplit: { value: -1 }, uGray: { value: false }, uSel: { value: null }, uSelOn: { value: false },
       },
       side: THREE.DoubleSide,
     });
@@ -86,8 +88,10 @@ export class Viewport {
     this.scene2D = new THREE.Scene();
     const checker = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
-      fragmentShader: `uniform sampler2D uMap; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(uMap, vUv).rgb, 1.0); }`,
-      uniforms: { uMap: { value: null } },
+      fragmentShader: `uniform sampler2D uMap; uniform bool uGray; uniform sampler2D uSel; uniform bool uSelOn; varying vec2 vUv; void main(){ vec3 c = texture2D(uMap, vUv).rgb;
+        if(uSelOn){ float sv = texture2D(uSel, vUv).r; c = mix(c*0.45 + vec3(0.02,0.05,0.06), c, sv); }
+        if(uGray){ float l = dot(c, vec3(0.299,0.587,0.114)); c = vec3(l); } gl_FragColor = vec4(c, 1.0); }`,
+      uniforms: { uMap: { value: null }, uGray: { value: false }, uSel: { value: null }, uSelOn: { value: false } },
     }));
     checker.position.set(0.5, 0.5, 0); this.plane2D = checker; this.scene2D.add(checker);
     const frame = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1, 1)), new THREE.LineBasicMaterial({ color: 0x3a3f4a }));
@@ -123,6 +127,11 @@ export class Viewport {
     this.uvLines.visible = false;
     this.scene2D.add(this.uvLines);
     this.frame(); this.fit2D();
+  }
+
+  setSelection(tex, on) {
+    for (const u of [this.displayMat.uniforms, this.plane2D.material.uniforms]) { u.uSel.value = tex; u.uSelOn.value = !!on; }
+    this.needsRender = true;
   }
 
   setMaps(display, ao, edge) {
@@ -250,7 +259,7 @@ export class Viewport {
     r.setRenderTarget(null); r.autoClear = false;
     r.setScissorTest(false); r.setViewport(0, 0, this.w, this.h); r.clear();
     const u = this.displayMat.uniforms;
-    u.uLit.value = this.mode.lit === true ? 1 : (this.mode.lit || 0); u.uWire.value = this.mode.wire; u.uView.value = this.mode.mapView;
+    u.uLit.value = this.mode.lit === true ? 1 : (this.mode.lit || 0); u.uGray.value = !!this.mode.gray; this.plane2D.material.uniforms.uGray.value = !!this.mode.gray; u.uWire.value = this.mode.wire; u.uView.value = this.mode.mapView;
     if (!this.r3d.hidden) {
       const a = this.r3d;
       r.setScissorTest(true); r.setScissor(a.x, H - a.y - a.h, a.w, a.h); r.setViewport(a.x, H - a.y - a.h, a.w, a.h);

@@ -15,6 +15,11 @@ export async function loadModelFile(file) {
 export const MODEL_EXTS = ['obj', 'fbx', 'glb', 'gltf', 'md2', 'md3'];
 
 export async function loadModelBuffer(buf, ext, name = 'modelo', opts = {}) {
+  const { root, flipV } = await loadRoot(buf, ext, opts);
+  return buildModel(root, { flipV, name });
+}
+
+export async function loadRoot(buf, ext, opts = {}) {
   let root; let flipV = false;
   if (ext === 'obj') {
     root = new OBJLoader().parse(new TextDecoder().decode(buf));
@@ -33,7 +38,7 @@ export async function loadModelBuffer(buf, ext, name = 'modelo', opts = {}) {
     throw new Error('Formato não suportado: .' + ext);
   }
   if (opts.zUp) { const w = new THREE.Group(); w.rotation.x = -Math.PI / 2; w.add(root); root = w; }
-  return buildModel(root, { flipV, name });
+  return { root, flipV };
 }
 
 export function buildModel(root, { flipV = false, name = 'modelo' } = {}) {
@@ -73,6 +78,7 @@ export function buildModel(root, { flipV = false, name = 'modelo' } = {}) {
   for (let i = 0; i < total; i++) box.expandByPoint(new THREE.Vector3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]));
   const c = box.getCenter(new THREE.Vector3()); const s = box.getSize(new THREE.Vector3());
   const k = 2 / Math.max(s.x, s.y, s.z, 1e-9);
+  const norm = { c: [c.x, c.y, c.z], k };
   for (let i = 0; i < total; i++) { P[i * 3] = (P[i * 3] - c.x) * k; P[i * 3 + 1] = (P[i * 3 + 1] - c.y) * k; P[i * 3 + 2] = (P[i * 3 + 2] - c.z) * k; }
   for (let i = 0; i < total; i++) { const x = N[i * 3], y = N[i * 3 + 1], z = N[i * 3 + 2]; const l = Math.hypot(x, y, z) || 1; N[i * 3] = x / l; N[i * 3 + 1] = y / l; N[i * 3 + 2] = z / l; }
 
@@ -101,7 +107,7 @@ export function buildModel(root, { flipV = false, name = 'modelo' } = {}) {
 
   const edgeGeo = buildEdgeInfluence(P, U, topo);
   return {
-    islands: isl.count,
+    islands: isl.count, norm,
     name, geometry: geo, edgeGeometry: edgeGeo, parts, meshes: pieces.map((p) => p.name),
     tris: total / 3, uvOutOfRange: uvOut > 0, sharpEdges: topo.sharpCount,
   };
@@ -296,4 +302,26 @@ export function parseMD3(buf) {
 export function makeTilePlane() {
   const root = new THREE.Group(); const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2, 1, 1)); m.name = 'Textura'; root.add(m);
   const model = buildModel(root, { name: 'Textura tileável' }); model.tile = true; return model;
+}
+
+// High-poly geometry placed in the low-poly's normalized space (no UV needed).
+export function buildHighPoly(root, norm) {
+  root.updateMatrixWorld(true);
+  const P = [], N = [];
+  const nm = new THREE.Matrix3();
+  root.traverse((o) => {
+    if (!o.isMesh || !o.geometry?.attributes.position) return;
+    let g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld); if (g.index) g = g.toNonIndexed(); if (!g.attributes.normal) g.computeVertexNormals();
+    const pa = g.attributes.position, na = g.attributes.normal;
+    for (let i = 0; i < pa.count; i++) {
+      P.push((pa.getX(i) - norm.c[0]) * norm.k, (pa.getY(i) - norm.c[1]) * norm.k, (pa.getZ(i) - norm.c[2]) * norm.k);
+      N.push(na.getX(i), na.getY(i), na.getZ(i));
+    }
+  });
+  void nm;
+  if (!P.length) throw new Error('Nenhuma malha no high-poly');
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  geo.computeBoundsTree();
+  return geo;
 }

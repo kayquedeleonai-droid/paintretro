@@ -370,6 +370,39 @@ export const GENERATORS = {
       col = brownM > 0.01 || edge*p_emberA > 0.05 ? col : sootC;
       return vec4(col, clamp(a, 0.0, 1.0));`,
   },
+  hpdetail: {
+    name: 'Detalhe do high-poly', icon: 'mountain', blend: 3, opacity: 1,
+    desc: 'Usa o bake do high-poly: o relevo dele vira luz, sombra, cavidade e brilho de quina estilizados na cor.',
+    params: [
+      { k: 'mode', t: 'select', v: 0, options: ['Só o detalhe (Sobrepor)', 'Luz completa estilizada'], label: 'Modo' },
+      { k: 'light', t: 'color', v: '#fff1cf', label: 'Luz' },
+      { k: 'shadow', t: 'color', v: '#2c2640', label: 'Sombra' },
+      { k: 'az', t: 'range', v: -45, min: -180, max: 180, step: 1, label: 'Direção', unit: '°' },
+      { k: 'el', t: 'range', v: 45, min: -10, max: 90, step: 1, label: 'Altura', unit: '°' },
+      { k: 'hard', t: 'range', v: 0.6, min: 0, max: 1, step: 0.01, label: 'Dureza' },
+      { k: 'str', t: 'range', v: 1, min: 0, max: 3, step: 0.01, label: 'Força do relevo' },
+      { k: 'cav', t: 'range', v: 0.6, min: 0, max: 2, step: 0.01, label: 'Cavidades' },
+      { k: 'edge', t: 'range', v: 0.4, min: 0, max: 2, step: 0.01, label: 'Brilho nas quinas' },
+      { k: 'steps', t: 'range', v: 0, min: 0, max: 6, step: 1, label: 'Faixas cel' },
+    ],
+    body: `
+      vec4 hp = texture2D(uHP, vUv);
+      vec3 Nd = normalize(hp.rgb*2.0 - 1.0);
+      vec3 L = dirFromAngles(p_az, p_el);
+      float sw = mix(0.5, 0.02, p_hard);
+      float ld = smoothstep(-sw, sw, dot(Nd, L)); float lb = smoothstep(-sw, sw, dot(N, L));
+      ld = post(ld, p_steps);
+      float curv = clamp(length(fwidth(Nd)) * 6.0, 0.0, 1.0);
+      float cav = clamp((0.5 - hp.a) * 4.0, 0.0, 1.0) * p_cav;
+      float edge = curv * step(0.5, hp.a) * p_edge;
+      if(p_mode < 0.5){
+        float v = 0.5 + (ld - lb) * 0.5 * p_str - cav * 0.4 + edge * 0.35;
+        return vec4(vec3(clamp(v, 0.0, 1.0)), 1.0);
+      }
+      vec3 col = mix(p_shadow, p_light, ld);
+      col = mix(col, p_shadow, clamp(cav, 0.0, 1.0)); col = mix(col, p_light, clamp(edge, 0.0, 1.0));
+      return vec4(col, 1.0);`,
+  },
   dust: {
     name: 'Poeira', icon: 'wind', blend: 0, opacity: 0.8,
     params: [
@@ -466,7 +499,7 @@ export const GENERATORS = {
   },
 };
 
-export const GEN_ORDER = ['light', 'hdr', 'metal', 'burn', 'peel', 'camo', 'wood', 'fabric', 'moss', 'snow', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
+export const GEN_ORDER = ['hpdetail', 'light', 'hdr', 'metal', 'burn', 'peel', 'camo', 'wood', 'fabric', 'moss', 'snow', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
 
 export function defaultParams(type) {
   const g = GENERATORS[type]; const o = {};
@@ -485,12 +518,12 @@ export function generatorMaterial(type) {
   const g = GENERATORS[type];
   const all = [...g.params, ...(g.extra || [])];
   const decl = all.map((p) => p.t === 'points' ? `uniform vec4 p_${p.k}[16]; uniform float p_${p.k}N;` : `uniform ${p.t === 'color' ? 'vec3' : p.t === 'env' ? 'sampler2D' : 'float'} p_${p.k};`).join('\n');
-  const uniforms = { uAO: { value: null }, uEdge: { value: null }, uTile: { value: false } };
+  const uniforms = { uAO: { value: null }, uEdge: { value: null }, uTile: { value: false }, uHP: { value: null } };
   for (const p of all) { if (p.t === 'points') { uniforms['p_' + p.k] = { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }; uniforms['p_' + p.k + 'N'] = { value: 0 }; } else uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : p.t === 'env' ? null : 0 }; }
   const mat = new THREE.ShaderMaterial({
     vertexShader: UV_VERT,
     fragmentShader: `
-      uniform sampler2D uAO; uniform sampler2D uEdge; uniform bool uTile;
+      uniform sampler2D uAO; uniform sampler2D uEdge; uniform bool uTile; uniform sampler2D uHP;
       ${decl}
       varying vec3 vPos; varying vec3 vNrm; varying vec2 vUv;
       ${NOISE}

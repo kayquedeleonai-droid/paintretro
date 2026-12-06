@@ -35,6 +35,7 @@ export function collectMeta(app) {
     parts: app.model.parts.map((p) => [p.visible ? 1 : 0, p.selected ? 1 : 0]),
     camera: { dist: app.viewport.orbit.dist, theta: app.viewport.orbit.theta, phi: app.viewport.orbit.phi, target: app.viewport.orbit.target.toArray() },
     extra: app.extraState?.() || {},
+    hp: t.hpInfo && t.hpMap ? { ...t.hpInfo, path: 'bake/hp.bin' } : null,
     layers: t.layers.map((L) => ({
       id: L.id, name: L.name, type: L.type, genType: L.genType, adjType: L.adjType, params: L.params, visible: L.visible, opacity: L.opacity, blend: L.blend,
       parent: L.parent ?? null, collapsed: !!L.collapsed,
@@ -58,6 +59,7 @@ export async function saveProjectZip(app, onProgress) {
     if (L.envFile) files[`layers/${L.id}_env.bin`] = [L.envFile.bytes, { level: 0 }];
     onProgress?.(++i / app.tex.layers.length * 0.5);
   }
+  if (meta.hp) files['bake/hp.bin'] = [readRT(app, app.tex.hpMap).bytes, { level: 4 }];
   meta.dtypes = types;
   files['project.json'] = strToU8(JSON.stringify(meta));
   const data = await zipA(files, {});
@@ -86,6 +88,7 @@ export async function applyProject(app, meta, getLayerBytes, modelBuf, getRaw) {
   app.tex.precision = meta.precision || 8;
   await app.setupProject(model, meta.size, false);
   const t = app.tex; const size = meta.size;
+  if (meta.hp) { const b = await getLayerBytes(meta.hp.path); if (b) { t.hpMap = app.gpu.rt(meta.hp.size, meta.hp.size); uploadBytes(app, b.bytes, 'u8', meta.hp.size, t.hpMap); t.hpInfo = { size: meta.hp.size, dist: meta.hp.dist, name: meta.hp.name }; } }
   const idMap = new Map();
   for (const e of meta.layers) {
     const L = t.createLayer(e.type, e.genType, { name: e.name, params: e.params, opacity: e.opacity, blend: e.blend, adjType: e.adjType, noRegen: true });
@@ -132,6 +135,7 @@ export async function autosave(app) {
       L._saved[key] = sig; L._savedType = L._savedType || {}; L._savedType[key] = dtype; dtypes[e[key]] = dtype;
     }
   }
+  if (meta.hp) { const k = `L:${uid}:${meta.hp.path}`; keep.add(k); if (app._hpSaved !== app.tex.hpMap) { const { bytes } = readRT(app, app.tex.hpMap); await kvSet(k, { data: await deflateA(bytes, { level: 1 }), dtype: 'u8', len: bytes.byteLength }); app._hpSaved = app.tex.hpMap; } }
   for (const L of app.tex.layers) if (L.envFile) { const k = `L:${uid}:layers/${L.id}_env.bin`; keep.add(k); if (L._envSaved !== L.envFile) { await kvSet(k, { raw: L.envFile.bytes }); L._envSaved = L.envFile; } }
   meta.dtypes = dtypes;
   await kvSet('current', meta);

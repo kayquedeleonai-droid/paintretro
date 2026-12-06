@@ -11,11 +11,12 @@ export function bumpLayerId(n) { if (n >= LAYER_ID) LAYER_ID = n + 1; }
 export const STROKE = {
   glsl: `
   uniform sampler2D uStroke; uniform sampler2D uSCol; uniform bool uUseCol; uniform bool uTint; uniform vec3 uSColor; uniform int uSMode; uniform float uSMaskV;
-  uniform sampler2D uCloneSrc; uniform ivec2 uCloneOff; uniform sampler2D uLayerSrc; uniform int uBlurR; uniform sampler2D uSNear; uniform bool uSHard;
+  uniform sampler2D uCloneSrc; uniform ivec2 uCloneOff; uniform sampler2D uLayerSrc; uniform int uBlurR; uniform sampler2D uSNear; uniform bool uSHard; uniform sampler2D uSel; uniform bool uSelOn;
   vec4 sFetchPad(sampler2D t, ivec2 q){ ivec2 ts = textureSize(t,0); q = clamp(q, ivec2(0), ts-1); vec4 nm = texelFetch(uSNear, q, 0); if(nm.b>0.5) q += ivec2(floor(nm.rg*255.0+0.5)) - 128; return texelFetch(t, q, 0); }
   vec4 overS(vec4 L, vec3 col, float c){ float a = c + L.a*(1.0-c); L.rgb = a>0.0 ? (col*c + L.rgb*L.a*(1.0-c))/a : col; L.a = a; return L; }
   void applyStroke(inout vec4 L, inout float m, ivec2 p){
     vec4 s = texelFetch(uStroke, p, 0); float c = clamp(min(s.r, s.a), 0.0, 1.0);
+    if(uSelOn) c *= texelFetch(uSel, p, 0).r;
     if(uSHard) c = step(0.25, c);
     if(c <= 0.0) return;
     if(uSMode==0){ vec3 col = uSColor; if(uUseCol){ vec4 t = texelFetch(uSCol, p, 0); if(t.a > 0.001) col = t.rgb/t.a * (uTint ? uSColor : vec3(1.0)); } L = overS(L, col, c); }
@@ -32,7 +33,7 @@ export const STROKE = {
   }`,
   uniforms: () => ({
     uStroke: { value: null }, uSCol: { value: null }, uUseCol: { value: false }, uTint: { value: false }, uSColor: { value: new THREE.Vector3() },
-    uSMode: { value: 0 }, uSMaskV: { value: 1 }, uCloneSrc: { value: null }, uCloneOff: { value: [0, 0] }, uLayerSrc: { value: null }, uBlurR: { value: 3 }, uSNear: { value: null }, uSHard: { value: false },
+    uSMode: { value: 0 }, uSMaskV: { value: 1 }, uCloneSrc: { value: null }, uCloneOff: { value: [0, 0] }, uLayerSrc: { value: null }, uBlurR: { value: 3 }, uSNear: { value: null }, uSHard: { value: false }, uSel: { value: null }, uSelOn: { value: false },
   }),
 };
 
@@ -237,6 +238,8 @@ export class TextureSet {
     this.near?.dispose?.();
     for (const r of this.pool || []) r.dispose();
     this.pool = []; this.poolUsed = new Set(); this.result = null; this._cacheSig = null;
+    this.selRT?.dispose(); this.selRT = null; this.selOn = false;
+    this.hpMap?.dispose(); this.hpMap = null; this.hpInfo = null;
     this.near = this.nearBake = this.edgeMap = this.aoMap = this.compA = this.compB = this.strokeRT = this.strokeColRT = this.cloneRT = this.cacheRT = this.display = null;
   }
 
@@ -297,7 +300,7 @@ export class TextureSet {
     if (L.type !== 'gen') { this.dirty = true; return; }
     const mat = generatorMaterial(L.genType);
     applyParams(mat, L.genType, L.params, L);
-    mat.uniforms.uAO.value = this.aoMap.texture; mat.uniforms.uEdge.value = this.edgeMap.texture; mat.uniforms.uTile.value = !!this.model?.tile;
+    mat.uniforms.uAO.value = this.aoMap.texture; mat.uniforms.uEdge.value = this.edgeMap.texture; mat.uniforms.uTile.value = !!this.model?.tile; mat.uniforms.uHP.value = this.hpMap?.texture || null;
     this.gpu.runUV(mat, L.content, true, [0, 0, 0, 0]);
     L.rev++; this.dirty = true;
   }
@@ -341,7 +344,7 @@ export class TextureSet {
     u.uStroke.value = this.strokeRT.texture; u.uSCol.value = this.strokeColRT.texture; u.uUseCol.value = !!s.useCol; u.uTint.value = !!s.tint;
     u.uSColor.value.copy(s.color); u.uSMode.value = s.mode; u.uSMaskV.value = s.maskValue ?? 1;
     u.uCloneSrc.value = this.cloneRT?.texture || null; u.uCloneOff.value = s.cloneOff || [0, 0];
-    u.uLayerSrc.value = s.layerSrc || null; u.uBlurR.value = s.blurR || 4; u.uSNear.value = this.near.texture; u.uSHard.value = !!s.hard;
+    u.uLayerSrc.value = s.layerSrc || null; u.uBlurR.value = s.blurR || 4; u.uSNear.value = this.near.texture; u.uSHard.value = !!s.hard; u.uSelOn.value = !!(this.selOn && this.selRT); u.uSel.value = this.selRT?.texture || null;
   }
 
   // Bakes the stroke buffer into the layer. Returns the previous RT for undo.
