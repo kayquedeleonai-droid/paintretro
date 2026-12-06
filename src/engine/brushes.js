@@ -139,6 +139,30 @@ const stampMakers = {
     const g = x.createRadialGradient(C - 14, C - 14, 2, C, C, 50); g.addColorStop(0, 'rgba(170,40,40,.6)'); g.addColorStop(1, 'rgba(170,40,40,0)'); x.fillStyle = g; x.fillRect(0, 0, W, W);
     return c;
   },
+  // rope segment: twisted strands with a pitch of W/4, so dabs spaced 0.25 line up into a continuous rope
+  rope() {
+    const [c, x] = rgbaCanvas(); const r = rng(71); const C = W / 2; const H = 46; const P = W / 4;
+    x.save(); x.beginPath(); x.rect(0, C - H, W, H * 2); x.clip();
+    x.fillStyle = '#4a3a24'; x.fillRect(0, C - H, W, H * 2);
+    const ang = Math.atan2(-2 * H, P * 0.9);
+    for (let i = -2; i <= 6; i++) {
+      const cx = i * P + P / 2;
+      x.save(); x.translate(cx, C); x.rotate(ang);
+      const L = Math.hypot(2 * H, P * 0.9) * 0.62, T = P * 0.36;
+      const g = x.createLinearGradient(0, -T, 0, T); g.addColorStop(0, '#e2c995'); g.addColorStop(0.35, '#c4a46c'); g.addColorStop(0.8, '#7d6340'); g.addColorStop(1, '#4b3a23');
+      x.fillStyle = g; x.beginPath(); x.ellipse(0, 0, L, T, 0, 0, 7); x.fill();
+      x.strokeStyle = 'rgba(40,28,14,.75)'; x.lineWidth = 3; x.stroke();
+      x.lineWidth = 1.1;
+      for (let k = 0; k < 14; k++) { const yy = (r() - 0.5) * T * 1.6, x0 = (r() - 0.5) * L * 1.2; x.strokeStyle = r() > 0.5 ? 'rgba(250,232,190,.45)' : 'rgba(70,50,25,.45)'; x.beginPath(); x.moveTo(x0, yy); x.lineTo(x0 + 10 + r() * 18, yy + (r() - 0.5) * 2); x.stroke(); }
+      x.restore();
+    }
+    // round body shading (light from the top)
+    const v = x.createLinearGradient(0, C - H, 0, C + H); v.addColorStop(0, 'rgba(255,240,210,.18)'); v.addColorStop(0.45, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(20,12,4,.55)');
+    x.fillStyle = v; x.fillRect(0, C - H, W, H * 2);
+    x.restore();
+    x.strokeStyle = 'rgba(30,20,10,.6)'; x.lineWidth = 2; x.beginPath(); x.moveTo(0, C - H + 1); x.lineTo(W, C - H + 1); x.moveTo(0, C + H - 1); x.lineTo(W, C + H - 1); x.stroke();
+    return c;
+  },
   scorch() {
     const [c, x] = rgbaCanvas(); const r = rng(47); const C = W / 2;
     for (let i = 0; i < 26; i++) { const a = r() * 6.28, d = r() * 50; const g = x.createRadialGradient(C + Math.cos(a) * d, C + Math.sin(a) * d, 0, C + Math.cos(a) * d, C + Math.sin(a) * d, 40 + r() * 40); g.addColorStop(0, 'rgba(10,8,6,.5)'); g.addColorStop(1, 'rgba(10,8,6,0)'); x.fillStyle = g; x.fillRect(0, 0, W, W); }
@@ -191,6 +215,7 @@ export const BRUSH_PRESETS = [
   { id: 'rivet', name: 'Rebite', alpha: 'rivet', spacing: 2.2, image: true, projection: 'surface' },
   { id: 'bolt', name: 'Parafuso', alpha: 'bolt', spacing: 2.2, angleJitter: 0.2, image: true, projection: 'surface' },
   { id: 'weld', name: 'Solda', alpha: 'weld', spacing: 0.35, angleMode: 1, image: true, projection: 'surface' },
+  { id: 'rope', name: 'Corda (trilha)', alpha: 'rope', spacing: 0.25, angleMode: 1, image: true, projection: 'surface', hardness: 1 },
   { id: 'crack', name: 'Rachadura', alpha: 'crack', spacing: 1.5, angleJitter: 1, sizeJitter: 0.4, image: true, projection: 'surface' },
   { id: 'blood', name: 'Sangue', alpha: 'blood', spacing: 1.2, angleJitter: 1, sizeJitter: 0.5, scatter: 0.4, image: true },
   { id: 'scorch', name: 'Queimado', alpha: 'scorch', spacing: 0.5, angleJitter: 1, sizeJitter: 0.4, flow: 0.5, image: true },

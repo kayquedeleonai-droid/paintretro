@@ -437,6 +437,54 @@ export const GENERATORS = {
       vec3 col = t > 0.5 ? mix(vec3(0.5), p_light, (t - 0.5) * 2.0) : mix(p_dark, vec3(0.5), t * 2.0);
       return vec4(col, 1.0);`,
   },
+  rope: {
+    name: 'Corda', icon: 'cable', blend: 0, opacity: 1,
+    desc: 'Corda torcida procedural: pernas em espiral, sulcos, fibras e fiapos. Use "Pela UV" quando a corda está aberta ao longo da UV.',
+    params: [
+      { k: 'mode', t: 'select', v: 0, options: ['Pela UV (comprimento em U)', 'Pela UV (comprimento em V)', 'Eixo X (3D)', 'Eixo Y (3D)', 'Eixo Z (3D)'], label: 'Direção' },
+      { k: 'light', t: 'color', v: '#d8bd86', label: 'Clara' },
+      { k: 'dark', t: 'color', v: '#7a5f3a', label: 'Escura' },
+      { k: 'groove', t: 'color', v: '#33261a', label: 'Sulco' },
+      { k: 'strands', t: 'range', v: 3, min: 1, max: 8, step: 1, label: 'Pernas (fios torcidos)' },
+      { k: 'twist', t: 'range', v: 24, min: 1, max: 120, step: 0.5, label: 'Torção (voltas)' },
+      { k: 'thick', t: 'range', v: 6, min: 0.5, max: 60, step: 0.1, label: 'Repetições na largura' },
+      { k: 'gw', t: 'range', v: 0.18, min: 0, max: 0.6, step: 0.01, label: 'Largura do sulco' },
+      { k: 'round', t: 'range', v: 0.7, min: 0, max: 1, step: 0.01, label: 'Volume das pernas' },
+      { k: 'fibers', t: 'range', v: 0.6, min: 0, max: 1.5, step: 0.01, label: 'Fibras' },
+      { k: 'fuzz', t: 'range', v: 0.3, min: 0, max: 1, step: 0.01, label: 'Fiapos / desgaste' },
+      { k: 'flip', t: 'select', v: 0, options: ['Torção S', 'Torção Z'], label: 'Sentido' },
+      { k: 'steps', t: 'range', v: 0, min: 0, max: 6, step: 1, label: 'Faixas (handpaint)' },
+      { k: 'seed', t: 'seed', v: 8, label: 'Semente' },
+    ],
+    body: `
+      float al, ac;
+      if (p_mode < 0.5) { al = UV.x; ac = UV.y; }
+      else if (p_mode < 1.5) { al = UV.y; ac = UV.x; }
+      else { vec3 q = P; vec3 an = abs(N);
+        if (p_mode < 2.5) { al = q.x * 0.5; ac = (an.y > an.z ? q.z : q.y) * 0.5; }
+        else if (p_mode < 3.5) { al = q.y * 0.5; ac = (an.x > an.z ? q.z : q.x) * 0.5; }
+        else { al = q.z * 0.5; ac = (an.x > an.y ? q.y : q.x) * 0.5; } }
+      float dirS = p_flip > 0.5 ? -1.0 : 1.0;
+      float ph = al * p_twist * dirS + ac * p_thick * p_strands;
+      float sid = floor(ph); float s = fract(ph);
+      float h = hash13(vec3(sid, 2.0, 7.0) + SEED);
+      // strand profile: bulge in the middle, groove at the borders
+      float bul = sin(3.14159 * clamp((s - p_gw*0.5) / max(1.0 - p_gw, 0.01), 0.0, 1.0));
+      float shade = mix(0.65, pow(bul, 0.6), p_round);
+      float t = post(clamp(shade, 0.0, 1.0), p_steps);
+      vec3 col = mix(p_dark, p_light, t);
+      float gm = 1.0 - smoothstep(0.0, p_gw*0.5 + 0.01, min(s, 1.0 - s));
+      col = mix(col, p_groove, gm * 0.9);
+      // fibres along the strand direction
+      vec2 sd = normalize(vec2(1.0, -p_twist * dirS / max(p_thick * p_strands, 0.01)));
+      float fa = dot(vec2(al, ac) * vec2(p_twist, p_thick*p_strands), vec2(-sd.y, sd.x));
+      float fb = snoise(vec3(fa * 9.0, ph * 0.5, h * 9.0) + SEED);
+      col *= 1.0 + fb * 0.12 * p_fibers;
+      col *= 0.93 + 0.14 * h;
+      float fz = smoothstep(0.55, 0.9, fbm01(vec3(al*p_twist*3.0, ac*p_thick*6.0, h) + SEED*2.0, 3)) * p_fuzz;
+      col = mix(col, p_light * 1.08, fz * (1.0 - gm) * 0.5);
+      return vec4(clamp(col, 0.0, 1.0), 1.0);`,
+  },
   camo: {
     name: 'Camuflagem', icon: 'shield', blend: 0, opacity: 1,
     params: [
@@ -845,7 +893,7 @@ export const EDGE_PARAMS = [
 export const EDGE_GENS = new Set(['dirt', 'rust', 'dust', 'moss', 'grunge', 'edgewear', 'peel', 'snow', 'burn']);
 
 export const MASK_ORDER = ['m_edges', 'm_cavity', 'm_ao', 'm_dir', 'm_height', 'm_streak', 'm_noise', 'm_hp', 'dirt', 'rust', 'dust', 'edgewear', 'grunge', 'scratches', 'moss', 'snow', 'peel', 'burn'];
-export const GEN_ORDER = ['hpdetail', 'light', 'hdr', 'metal', 'diag', 'brushed', 'burn', 'peel', 'camo', 'wood', 'fabric', 'moss', 'snow', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
+export const GEN_ORDER = ['hpdetail', 'light', 'hdr', 'metal', 'diag', 'brushed', 'burn', 'peel', 'camo', 'wood', 'rope', 'fabric', 'moss', 'snow', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
 
 export function defaultParams(type) {
   const g = GENERATORS[type]; const o = {};

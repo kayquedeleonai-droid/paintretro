@@ -212,6 +212,15 @@ export class TextureSet {
     onProgress?.('Calculando bordas…', 0.05);
     const edgeRaw = this.baker.edges(bakeSize, model.edgeGeometry, 0.14 * 2.5) /* wide map: generators remap with EDGE_K */;
     this.edgeMap = this.padded(edgeRaw, this.nearBake, bakeSize); edgeRaw.dispose();
+    // geometry maps for the "baked shader" adjustment: object-space position and normal per texel (encoded *0.5+0.5)
+    {
+      const gs = Math.min(size, 2048);
+      const mk = (frag) => { const rt = g.rt(gs, gs, { type: g.halfType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+        const m = new THREE.ShaderMaterial({ vertexShader: UV_VERT, fragmentShader: `varying vec3 vPos; varying vec3 vNrm; varying vec2 vUv; void main(){ ${frag} }`, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
+        g.runUV(m, rt, true, [0.5, 0.5, 0.5, 0]); m.dispose(); return rt; };
+      this.posMap = mk('gl_FragColor = vec4(vPos*0.5+0.5, 1.0);');
+      this.nrmMap = mk('gl_FragColor = vec4(normalize(vNrm)*0.5+0.5, 1.0);');
+    }
     onProgress?.('Calculando oclusão (AO)…', 0.1);
     const aoRaw = await this.baker.ao(bakeSize, model.geometry, (p) => onProgress?.('Calculando oclusão (AO)…', 0.1 + p * 0.85), this.aoDirs || 128);
     this.aoMap = this.padded(aoRaw, this.nearBake, bakeSize); aoRaw.dispose();
@@ -254,13 +263,13 @@ export class TextureSet {
     for (const l of this.layers) { l.content?.dispose(); l.mask?.dispose(); l.mgRT?.dispose(); }
     this.layers = [];
     this.compA?.dispose(); this.compB?.dispose();
-    for (const k of ['near', 'nearBake', 'edgeMap', 'aoMap', 'compA', 'compB', 'strokeRT', 'strokeColRT', 'cloneRT', 'cacheRT', 'display']) { if (this[k] && this[k] !== this.near) this[k].dispose?.(); }
+    for (const k of ['near', 'nearBake', 'edgeMap', 'aoMap', 'posMap', 'nrmMap', 'compA', 'compB', 'strokeRT', 'strokeColRT', 'cloneRT', 'cacheRT', 'display']) { if (this[k] && this[k] !== this.near) this[k].dispose?.(); }
     this.near?.dispose?.();
     for (const r of this.pool || []) r.dispose();
     this.pool = []; this.poolUsed = new Set(); this.result = null; this._cacheSig = null;
     this.selRT?.dispose(); this.selRT = null; this.selOn = false;
     this.hpMap?.dispose(); this.hpMap = null; this.hpInfo = null;
-    this.near = this.nearBake = this.edgeMap = this.aoMap = this.compA = this.compB = this.strokeRT = this.strokeColRT = this.cloneRT = this.cacheRT = this.display = null;
+    this.near = this.nearBake = this.edgeMap = this.aoMap = this.posMap = this.nrmMap = this.compA = this.compB = this.strokeRT = this.strokeColRT = this.cloneRT = this.cacheRT = this.display = null;
   }
 
   // ---------- layers ----------
@@ -490,6 +499,7 @@ export class TextureSet {
         const u = mat.uniforms;
         u.uBase.value = a.texture; u.uNear.value = this.near.texture; u.uHasMask.value = !!L.mask; u.uMask.value = L.mask ? L.mask.texture : a.texture;
         u.uOpacity.value = L.opacity; u.uLive.value = live && !!L.mask; if (live) this.setStrokeUniforms(u);
+        u.uPosM.value = this.posMap?.texture || null; u.uNrmM.value = this.nrmMap?.texture || null; u.uAOM.value = this.aoMap?.texture || null; u.uEdgeM.value = this.edgeMap?.texture || null;
         g.run(mat, b, true);
       } else {
         const u = this.compMat.uniforms;

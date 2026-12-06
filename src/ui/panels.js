@@ -370,7 +370,7 @@ export function buildUI(A) {
       ib('paint-bucket', 'Camada de cor sólida', () => A.addLayer('gen', 'fill', { params: { color: A.S.color } }), { class: 'sm' }),
       ib('folder-plus', 'Novo grupo (pasta)', () => A.addGroup(false), { class: 'sm' }),
       ib('shapes', 'Pasta de material por ID (madeira, metal, plástico…): clique nos objetos que entram nela', (e) => menu(e.currentTarget, [
-        ...['Madeira', 'Metal', 'Plástico', 'Borracha', 'Tecido', 'Pintura'].map((n) => ({ icon: 'folder-plus', label: n, run: () => A.newMaterialFolder(n) })),
+        ...['Madeira', 'Metal', 'Plástico', 'Borracha', 'Tecido', 'Corda', 'Pintura'].map((n) => ({ icon: 'folder-plus', label: n, run: () => A.newMaterialFolder(n) })),
         '-', { icon: 'pencil', label: 'Outro nome…', run: () => { const n = prompt('Nome do material:', 'Material'); if (n) A.newMaterialFolder(n.trim()); } },
       ]), { class: 'sm' }),
       ib('sliders-horizontal', 'Camada de ajuste', (e) => menu(e.currentTarget, ADJ_ORDER.map((k) => ({ icon: ADJUSTMENTS[k].icon, label: ADJUSTMENTS[k].name, run: () => A.addLayer('adjust', null, { adjType: k }) }))), { class: 'sm' }),

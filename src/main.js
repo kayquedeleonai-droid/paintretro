@@ -434,12 +434,27 @@ class App {
     this.dirtyDoc();
   }
   // ---------------- smart materials ----------------
+  // "baked shader" adjustment on top of a folder's content (metal / roughness / paint relief)
+  addShaderLayer(G, params, name) {
+    const T = this.tex; const L = T.createLayer('adjust', null, { adjType: 'pbr', params, name: name || 'Shader gravado' });
+    if (G) { L.parent = G.id; L._parentSet = true; const idx = T.layers.indexOf(G); T.layers.splice(idx, 0, L); }
+    else T.insertLayer(L);
+    T.activeId = L.id; T.changed();
+    this.pushStruct('Shader gravado', () => T.removeLayer(L), () => { if (G) { T.layers.splice(T.layers.indexOf(G), 0, L); T.changed(); } else T.insertLayer(L); });
+    this.dirtyDoc(); this.ui.refreshLayers(); this.ui.refreshProps();
+  }
+  smartById(id) { return SMART_MATERIALS.find((m) => m.id === id); }
   // into: a folder to put the material inside (defaults to the active folder, if one is selected)
   async smartMenu(anchor, into) {
     const user = await userMaterials();
     const G = into !== undefined ? into : (this.tex.active?.type === 'group' ? this.tex.active : null);
+    const SH = [['Metal polido', { metal: 1, rough: 0.2 }], ['Metal áspero', { metal: 1, rough: 0.6, bump: 0.8 }], ['Madeira', { metal: 0, rough: 0.8, bump: 1.2 }], ['Plástico', { metal: 0, rough: 0.4, bump: 0.3 }], ['Borracha', { metal: 0, rough: 0.95, bump: 0.6, spec: 0.3 }]];
     menu(anchor, [
-      ...SMART_MATERIALS.map((m) => ({ icon: m.icon, label: m.name, run: () => this.applySmartMaterial(m, G) })),
+      ...SH.map(([n, p]) => ({ icon: 'gem', label: 'Shader gravado: ' + n, run: () => this.addShaderLayer(G, p, 'Shader · ' + n) })),
+      '-',
+      ...SMART_MATERIALS.filter((m) => m.cat === 'Metais').map((m) => ({ icon: m.icon, label: m.name, run: () => this.applySmartMaterial(m, G) })),
+      '-',
+      ...SMART_MATERIALS.filter((m) => m.cat !== 'Metais').map((m) => ({ icon: m.icon, label: m.name, run: () => this.applySmartMaterial(m, G) })),
       ...(user.length ? ['-', ...user.map((m) => ({ icon: 'package', label: m.name, run: () => this.applySmartMaterial(m, G) }))] : []),
       '-',
       { icon: 'upload', label: 'Importar material (.json)', run: () => this.importSmartMaterial() },
