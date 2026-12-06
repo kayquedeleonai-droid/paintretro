@@ -120,6 +120,8 @@ vec3 blendMode(vec3 b, vec3 s, int m){
   if(m==11) return abs(b-s);
   if(m==12){ vec3 hb=rgb2hsv(b); vec3 hs=rgb2hsv(s); return hsv2rgb(vec3(hs.x,hs.y,hb.z)); }
   if(m==13){ vec3 hb=rgb2hsv(b); vec3 hs=rgb2hsv(s); return hsv2rgb(vec3(hb.x,hb.y,hs.z)); }
+  // lighting: mid-grey = unchanged, darker = shades proportionally (works on bright colours), brighter = lights up
+  if(m==14){ vec3 hi = max(s - 0.5, 0.0) * 2.0; return clamp(b * s * 2.0 + (1.0 - b) * hi * hi * 0.3, 0.0, 1.0); }
   return s;
 }
 `;
@@ -127,7 +129,7 @@ vec3 blendMode(vec3 b, vec3 s, int m){
 export const BLEND_MODES = [
   ['Normal', 0], ['Multiplicar', 1], ['Tela', 2], ['Sobrepor', 3], ['Luz suave', 4],
   ['Adicionar', 5], ['Subtrair', 6], ['Subexpor cor', 7], ['Superexpor cor', 8],
-  ['Escurecer', 9], ['Clarear', 10], ['Diferença', 11], ['Cor', 12], ['Luminosidade', 13],
+  ['Escurecer', 9], ['Clarear', 10], ['Diferença', 11], ['Cor', 12], ['Luminosidade', 13], ['Iluminação (luz e sombra)', 14],
 ];
 
 // Vertex shader that rasterizes the mesh in UV space (texture space).

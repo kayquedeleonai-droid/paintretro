@@ -13,8 +13,8 @@ export const GENERATORS = {
     body: `return vec4(p_color, 1.0);`,
   },
   light: {
-    name: 'Luz estilizada', icon: 'sun', blend: 3, opacity: 0.85,
-    desc: 'Luz limpa de cel-shading gravada na cor: sol, pontual, spot ou retangular, com terminador nítido, rim, brilho e luz de baixo (para o modelo nunca ficar preto por baixo, como nos assets do AC). No modo Sobrepor, meio-tom cinza = cor original.',
+    name: 'Luz estilizada', icon: 'sun', blend: 14, opacity: 0.85,
+    desc: 'Luz limpa de cel-shading gravada na cor: sol, pontual, spot ou retangular, com terminador nítido, rim, brilho e luz de baixo (para o modelo nunca ficar preto por baixo, como nos assets do AC). Mesclagem Iluminação: meio-tom cinza = cor original; a sombra escurece até cores bem claras e saturadas.',
     actions: [{ id: 'top', label: 'Levar para o topo (iluminar tudo)', icon: 'arrow-up-to-line' }],
     params: [
       { k: 'ltype', t: 'select', v: 0, options: ['Sol (direcional)', 'Pontual (lâmpada)', 'Spot (cone)', 'Retangular (janela/painel)'], label: 'Tipo de luz' },
