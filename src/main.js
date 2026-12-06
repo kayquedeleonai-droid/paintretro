@@ -353,7 +353,7 @@ class App {
   }
   idPickClick(reg) {
     const L = this.tex.layers.find((l) => l.id === this.idPick); if (!L) { this.idPick = null; return; }
-    const hit = this.viewport.pick(reg.x, reg.y); if (!hit) return;
+    const hit = this.viewport.pickAt(reg); if (!hit) return;
     const mode = L.idMask?.mode ?? 0; const id = this.idOf(hit, mode);
     const ids = new Set(L.idMask?.ids || []);
     const added = !ids.has(id); if (added) ids.add(id); else ids.delete(id);
@@ -695,7 +695,7 @@ class App {
           this.painter.move(this.penInfo(ce, { x, y: r.h - y, p: this.pressure(ce) }));
         }
         this.stroke.moved = true;
-      } else if ((this.S.tool === 'select' || this.S.tool === 'fill') && reg?.kind === '3d') {
+      } else if ((this.S.tool === 'select' || this.S.tool === 'fill' || this.idPick != null) && reg) {
         this.hoverPick(reg);
       }
     });
@@ -750,7 +750,7 @@ class App {
   }
 
   toolDown(tool, reg, e) {
-    if (this.idPick != null && reg.kind === '3d') { this.idPickClick(reg); return; }
+    if (this.idPick != null) { this.idPickClick(reg); return; }
     const vp = this.viewport;
     if (tool === 'brush' || tool === 'eraser') {
       this.startStroke(reg, e, tool === 'eraser');
@@ -771,8 +771,7 @@ class App {
     } else if (tool === 'fill') {
       const mode = this.S.fillMode; // 0 part, 2 island, 3 face, 4 material, 1 selection
       if (mode === 1 || (e.shiftKey && this.anySelected())) { if (!this.anySelected()) return toast('Selecione peças primeiro (Q).'); this.fillLayer(true); return; }
-      if (reg.kind !== '3d') return toast('No 2D o balde preenche a seleção. Escolha "Seleção" nas opções.');
-      const hit = vp.pick(reg.x, reg.y); if (!hit) return;
+      const hit = vp.pickAt(reg); if (!hit) return;
       const info = this.ensureStrokeTarget(); if (!info) return;
       this.tex.beginLiveStroke(this.jitterColor(this.S.color), false);
       const g = this.model.geometry; const vi = hit.faceRef.a;
@@ -793,8 +792,7 @@ class App {
     } else if (tool === 'picker') {
       this.pickColorAt(reg);
     } else if (tool === 'select') {
-      if (reg.kind !== '3d') return;
-      const hit = vp.pick(reg.x, reg.y);
+      const hit = vp.pickAt(reg);
       this.selectPart(hit ? hit.part : null, e.shiftKey || e.ctrlKey);
     }
   }
@@ -882,7 +880,7 @@ class App {
     this._hoverQueued = true; this._hoverReg = reg;
     requestAnimationFrame(() => {
       this._hoverQueued = false;
-      const hit = this.viewport.pick(this._hoverReg.x, this._hoverReg.y);
+      const hit = this.viewport.pickAt(this._hoverReg);
       const id = hit ? hit.part : -1;
       const u = this.viewport.displayMat.uniforms.uHover;
       if (u.value !== id) { u.value = id; this.viewport.needsRender = true; this.ui.setHoverPart(hit ? this.model.parts[id] : null); }

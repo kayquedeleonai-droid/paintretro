@@ -126,6 +126,20 @@ export class Viewport {
     this.uvLines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x5ee6d9, transparent: true, opacity: 0.22 }));
     this.uvLines.visible = false;
     this.scene2D.add(this.uvLines);
+    // 2D highlight of the hovered / selected parts (same state as the 3D view)
+    if (this.uvHi) this.scene2D.remove(this.uvHi);
+    const hp = new Float32Array(n * 3); for (let i = 0; i < n; i++) { hp[i * 3] = uv.getX(i); hp[i * 3 + 1] = uv.getY(i); hp[i * 3 + 2] = 0.0015; }
+    const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.BufferAttribute(hp, 3)); hg.setAttribute('partId', geo.attributes.partId.clone());
+    const du = this.displayMat.uniforms;
+    this.uvHi = new THREE.Mesh(hg, new THREE.ShaderMaterial({
+      vertexShader: 'attribute float partId; varying float vPart; void main(){ vPart = partId; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `${PARTS_FN} uniform float uHover; uniform bool uShowSel; varying float vPart;
+        void main(){ vec4 st = partState(vPart); float a = 0.0;
+          if (uShowSel && st.b > 0.5) a = 0.28; if (abs(vPart - uHover) < 0.5) a = max(a, 0.3);
+          if (a <= 0.0 || st.r < 0.5) discard; gl_FragColor = vec4(0.37, 0.9, 0.85, a); }`,
+      uniforms: { uParts: du.uParts, uHover: du.uHover, uShowSel: du.uShowSel }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+    }));
+    this.uvHi.frustumCulled = false; this.scene2D.add(this.uvHi);
     this.frame(); this.fit2D();
   }
 
@@ -228,6 +242,42 @@ export class Viewport {
       if (parts[pid].visible) return { point: h.point, uv: h.uv, part: pid, face: h.faceIndex, faceRef: h.face };
     }
     return null;
+  }
+
+  // Pick in the 2D UV view: which triangle covers this UV? (uniform grid built once per model)
+  pickUV(u, v) {
+    const m = this.model; if (!m) return null;
+    if (m.tile) { u -= Math.floor(u); v -= Math.floor(v); }
+    if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+    const g = m.geometry; const uvA = g.attributes.uv; const idx = g.index; const N = 96;
+    if (!m._uvGrid) {
+      const cells = Array.from({ length: N * N }, () => []); const tris = idx ? idx.count / 3 : uvA.count / 3;
+      for (let t = 0; t < tris; t++) {
+        let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+        for (let k = 0; k < 3; k++) { const vi = idx ? idx.getX(t * 3 + k) : t * 3 + k; const x = uvA.getX(vi), y = uvA.getY(vi); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+        const cx0 = Math.max(0, Math.floor(x0 * N)), cx1 = Math.min(N - 1, Math.floor(x1 * N)), cy0 = Math.max(0, Math.floor(y0 * N)), cy1 = Math.min(N - 1, Math.floor(y1 * N));
+        for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) cells[cy * N + cx].push(t);
+      }
+      m._uvGrid = cells;
+    }
+    const list = m._uvGrid[Math.min(N - 1, Math.floor(v * N)) * N + Math.min(N - 1, Math.floor(u * N))];
+    const parts = m.parts;
+    for (const t of list) {
+      const vs = [0, 1, 2].map((k) => (idx ? idx.getX(t * 3 + k) : t * 3 + k));
+      const [ax, ay, bx, by, cx, cy] = vs.flatMap((vi) => [uvA.getX(vi), uvA.getY(vi)]);
+      const d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy); if (Math.abs(d) < 1e-12) continue;
+      const l1 = ((by - cy) * (u - cx) + (cx - bx) * (v - cy)) / d, l2 = ((cy - ay) * (u - cx) + (ax - cx) * (v - cy)) / d, l3 = 1 - l1 - l2;
+      if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) continue;
+      const pid = g.attributes.partId.getX(vs[0]);
+      if (!parts[pid]?.visible) continue;
+      return { part: pid, face: t, faceRef: { a: vs[0], b: vs[1], c: vs[2] }, uv: new THREE.Vector2(u, v) };
+    }
+    return null;
+  }
+  // pick in whichever view the region is (3D ray or 2D UV)
+  pickAt(reg) {
+    if (reg.kind === '3d') return this.pick(reg.x, reg.y);
+    const uv = this.screenToUV(reg.x, reg.gy); return this.pickUV(uv.x, uv.y);
   }
 
   // Hit with interpolated normal and world-units-per-pixel (for surface brushes). y is top-down.
