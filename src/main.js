@@ -450,15 +450,17 @@ class App {
     const G = into !== undefined ? into : (this.tex.active?.type === 'group' ? this.tex.active : null);
     const SH = [['Metal polido', { metal: 1, rough: 0.2 }], ['Metal áspero', { metal: 1, rough: 0.6, bump: 0.8 }], ['Madeira', { metal: 0, rough: 0.8, bump: 1.2 }], ['Plástico', { metal: 0, rough: 0.4, bump: 0.3 }], ['Borracha', { metal: 0, rough: 0.95, bump: 0.6, spec: 0.3 }]];
     menu(anchor, [
+      ...(user.length ? [...user.map((m) => ({ icon: 'star', label: m.name, run: () => this.applySmartMaterial(m, G) })), '-'] : []),
       ...SH.map(([n, p]) => ({ icon: 'gem', label: 'Shader gravado: ' + n, run: () => this.addShaderLayer(G, p, 'Shader · ' + n) })),
       '-',
       ...SMART_MATERIALS.filter((m) => m.cat === 'Metais').map((m) => ({ icon: m.icon, label: m.name, run: () => this.applySmartMaterial(m, G) })),
       '-',
       ...SMART_MATERIALS.filter((m) => m.cat !== 'Metais').map((m) => ({ icon: m.icon, label: m.name, run: () => this.applySmartMaterial(m, G) })),
-      ...(user.length ? ['-', ...user.map((m) => ({ icon: 'package', label: m.name, run: () => this.applySmartMaterial(m, G) }))] : []),
       '-',
+      ...(G ? [{ icon: 'package-plus', label: `Salvar "${G.name}" como smart material`, run: () => this.saveSmartMaterial(G) }] : []),
+      { icon: 'package-plus', label: 'Salvar tudo como smart material', run: () => this.saveSmartMaterial(null) },
+      { icon: 'library', label: 'Meus materiais…', run: () => this.manageSmartMaterials() },
       { icon: 'upload', label: 'Importar material (.json)', run: () => this.importSmartMaterial() },
-      ...(user.length ? [{ icon: 'trash-2', label: 'Apagar materiais salvos…', run: () => this.manageSmartMaterials() }] : []),
     ]);
   }
   // into = an existing folder (e.g. a material folder with an ID mask): the base layers go inside it
@@ -467,12 +469,8 @@ class App {
     const T = this.tex; const snap = [...T.layers]; const act = T.activeId;
     if (into && into.type === 'group') {
       const kids = T.descendants(into); const first = kids.length ? Math.min(...kids.map((l) => T.layers.indexOf(l))) : T.layers.indexOf(into);
-      let idx = first;
-      for (const it of m.items) {
-        const L = it.type === 'adjust' ? T.createLayer('adjust', null, { adjType: it.adj, params: it.params, opacity: it.opacity, name: it.name })
-          : T.createLayer('gen', it.gen, { params: it.params, opacity: it.opacity, blend: it.blend, name: it.name });
-        L.parent = into.id; L._parentSet = true; T.layers.splice(idx++, 0, L);
-      }
+      const built = this.buildItems(m.items, into.id); T.layers.splice(first, 0, ...built);
+      for (const L of built) if (L.mgen) T.regenMaskGen(L);
       T.activeId = into.id; T.changed();
       const after = [...T.layers];
       this.pushStruct('Material base', () => { T.layers = [...snap]; T.activeId = act; T.changed(); }, () => { T.layers = [...after]; T.activeId = into.id; T.changed(); });
@@ -483,11 +481,8 @@ class App {
     const G = T.createLayer('group', null, { name: m.name }); G._parentSet = true; G.parent = null;
     const ai = T.layers.findIndex((l) => l.id === T.activeId);
     let idx = ai >= 0 ? ai + 1 : T.layers.length;
-    for (const it of m.items) {
-      const L = it.type === 'adjust' ? T.createLayer('adjust', null, { adjType: it.adj, params: it.params, opacity: it.opacity, name: it.name })
-        : T.createLayer('gen', it.gen, { params: it.params, opacity: it.opacity, blend: it.blend, name: it.name });
-      L.parent = G.id; T.layers.splice(idx++, 0, L);
-    }
+    const built = this.buildItems(m.items, G.id); T.layers.splice(idx, 0, ...built); idx += built.length;
+    for (const L of built) if (L.mgen) T.regenMaskGen(L);
     T.layers.splice(idx, 0, G); T.activeId = G.id; T.editMask = false;
     if (this.anySelected()) { T.addMask(G, 0); T.beginLiveStroke(new THREE.Vector3(1, 1, 1), false); T.fillParts(0, 1); const r = T.commitStroke(); r?.rt.dispose(); }
     T.changed();
@@ -496,17 +491,49 @@ class App {
     this.dirtyDoc();
     toast(`"${m.name}" aplicado${this.anySelected() ? ' nas peças selecionadas' : ''}`, 'ok');
   }
+  // Full material construction: nested folders, generators, adjustments (incl. baked shader), smart masks, blend,
+  // opacity and visibility. Paint strokes and ID masks are tied to one model's UV/parts, so they are left out.
+  serializeLayers(list) {
+    const T = this.tex; const out = [];
+    for (const l of list) {
+      const base = { name: l.name, opacity: l.opacity, blend: l.blend, visible: l.visible !== false, mgen: l.mgen ? structuredClone(l.mgen) : null };
+      if (l.type === 'group') out.push({ ...base, type: 'group', children: this.serializeLayers(T.layers.filter((c) => c.parent === l.id)) });
+      else if (l.type === 'gen') out.push({ ...base, type: 'gen', gen: l.genType, params: structuredClone(l.params) });
+      else if (l.type === 'adjust') out.push({ ...base, type: 'adjust', adj: l.adjType, params: structuredClone(l.params) });
+    }
+    return out;
+  }
+  countItems(items) { return items.reduce((n, it) => n + (it.type === 'group' ? 1 + this.countItems(it.children || []) : 1), 0); }
   serializeGroup(G) {
-    const items = this.tex.descendants(G).filter((l) => l.parent === G.id && (l.type === 'gen' || l.type === 'adjust'))
-      .map((l) => (l.type === 'gen' ? { type: 'gen', gen: l.genType, name: l.name, params: l.params, blend: l.blend, opacity: l.opacity } : { type: 'adjust', adj: l.adjType, name: l.name, params: l.params, opacity: l.opacity }));
-    return { id: 'u' + Date.now(), name: G.name, icon: 'package', items };
+    const T = this.tex;
+    const items = G ? this.serializeLayers(T.layers.filter((l) => l.parent === G.id)) : this.serializeLayers(T.layers.filter((l) => l.parent == null && !(l.type === 'gen' && l.genType === 'fill' && l.name === 'Base')));
+    const skipped = (G ? T.descendants(G) : T.layers).filter((l) => l.type === 'paint').length;
+    return { id: 'u' + Date.now(), name: G ? G.name : (this.projectName || 'Material completo'), icon: 'package', v: 2, items, skipped };
   }
   async saveSmartMaterial(G) {
     const m = this.serializeGroup(G);
-    if (!m.items.length) return toast('O grupo precisa ter geradores ou ajustes (camadas de pintura não entram).', 'err');
+    if (!m.items.length) return toast('Não há geradores, ajustes ou pastas para salvar (camadas de pintura não entram).', 'err');
+    const name = prompt('Nome do smart material:', m.name); if (name === null) return; m.name = name.trim() || m.name;
+    const skipped = m.skipped; delete m.skipped;
     await saveUserMaterial(m);
-    download(new Blob([JSON.stringify({ app: 'PaintRetro', kind: 'smartmaterial', material: m }, null, 2)], { type: 'application/json' }), `${G.name}.material.json`);
-    toast('Smart material salvo (e baixado como .json)', 'ok');
+    download(new Blob([JSON.stringify({ app: 'PaintRetro', kind: 'smartmaterial', material: m }, null, 2)], { type: 'application/json' }), `${m.name}.material.json`);
+    toast(`Smart material "${m.name}" salvo: ${this.countItems(m.items)} camada(s).` + (skipped ? ` ${skipped} camada(s) de pintura à mão ficaram de fora (dependem da UV deste modelo).` : '') + ' Também baixado como .json.', 'ok', 7000);
+  }
+  // create layers for a (possibly nested) item list, returned bottom→top, children before their folder
+  buildItems(items, parentId) {
+    const T = this.tex; const out = [];
+    for (const it of items) {
+      let L;
+      if (it.type === 'group') L = T.createLayer('group', null, { name: it.name, opacity: it.opacity ?? 1, blend: it.blend ?? 0 });
+      else if (it.type === 'adjust') L = T.createLayer('adjust', null, { adjType: it.adj, params: structuredClone(it.params || {}), opacity: it.opacity, name: it.name });
+      else if (GENERATORS[it.gen]) L = T.createLayer('gen', it.gen, { params: structuredClone(it.params || {}), opacity: it.opacity, blend: it.blend, name: it.name });
+      else continue;
+      L.parent = parentId; L._parentSet = true; L.visible = it.visible !== false;
+      if (it.type === 'group') out.push(...this.buildItems(it.children || [], L.id));
+      out.push(L);
+      if (it.mgen) { L.mgen = structuredClone(it.mgen); }
+    }
+    return out;
   }
   async importSmartMaterial() {
     const f = await pickFile('.json'); if (!f) return;
@@ -515,7 +542,15 @@ class App {
   }
   async manageSmartMaterials() {
     const list = await userMaterials();
-    const md = modal({ title: 'Materiais salvos', icon: 'package', body: h('div.plist', {}, list.map((m) => h('div.pitem', {}, h('span.nm', {}, m.name), h('button.ib.sm', { tip: 'Apagar', onclick: async () => { await deleteUserMaterial(m.id); md.close(); this.manageSmartMaterials(); } }, icon('trash-2'))))) });
+    const md = modal({ title: 'Materiais salvos', icon: 'package', body: h('div', {},
+      h('div.hint', { style: { marginBottom: '10px' } }, 'Ficam guardados neste navegador e aparecem no menu de materiais de qualquer projeto. Use "Baixar" para levar a outro computador e "Importar" para trazer.'),
+      h('div.plist', {}, list.length ? list.map((m) => h('div.pitem', {}, h('span.nm', {}, m.name), h('span.hint', {}, `${this.countItems(m.items)} camadas`),
+        h('button.ib.sm', { tip: 'Aplicar neste projeto', onclick: () => { md.close(); this.applySmartMaterial(m, this.tex.active?.type === 'group' ? this.tex.active : null); } }, icon('play')),
+        h('button.ib.sm', { tip: 'Baixar (.json)', onclick: () => download(new Blob([JSON.stringify({ app: 'PaintRetro', kind: 'smartmaterial', material: m }, null, 2)], { type: 'application/json' }), `${m.name}.material.json`) }, icon('download')),
+        h('button.ib.sm', { tip: 'Apagar', onclick: async () => { await deleteUserMaterial(m.id); md.close(); this.manageSmartMaterials(); } }, icon('trash-2')))) : h('div.hint', {}, 'Nenhum ainda. Clique com o botão direito numa pasta → "Salvar grupo como smart material", ou use "Salvar tudo como smart material".')),
+      h('div.chips', { style: { marginTop: '12px' } },
+        h('button.chip', { onclick: () => { md.close(); this.saveSmartMaterial(null); } }, icon('package-plus'), 'Salvar tudo como smart material'),
+        h('button.chip', { onclick: () => { md.close(); this.importSmartMaterial(); } }, icon('upload'), 'Importar .json'))) });
   }
 
   addGroup(wrapActive) {
