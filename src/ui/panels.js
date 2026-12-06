@@ -709,7 +709,9 @@ export function buildUI(A) {
     hover: h('span', { style: { color: 'var(--acc)' } }), tool: h('span', { style: { marginLeft: 'auto' } }),
     pbar: h('div.pbar', {}, h('div')),
   };
-  const statusEl = h('footer.status', {}, status.model, status.tris, status.parts, status.size, status.hover, status.tool, h('span', {}, icon('pen-tool'), status.pbar));
+  status.gpu = h('span.gpuinfo', { style: { cursor: 'pointer' }, onclick: () => A.gpuHelp() });
+  const statusEl = h('footer.status', {}, status.model, status.tris, status.parts, status.size, status.hover, status.tool, status.gpu, h('span', {}, icon('pen-tool'), status.pbar));
+  U.setGPU = (name, kind) => { status.gpu.innerHTML = ''; status.gpu.append(icon(kind === 'ok' ? 'cpu' : 'triangle-alert'), name); status.gpu.style.color = kind === 'ok' ? '' : '#ffb454'; status.gpu.setAttribute('tip', kind === 'ok' ? 'Placa de vídeo em uso' : 'Clique: como fazer o app usar a placa de vídeo dedicada'); };
   U.setUpdate = (on) => { U.updB.style.display = on ? 'inline-flex' : 'none'; };
   U.setInstall = (on) => { U.instB.style.display = on ? 'inline-flex' : 'none'; };
   U.setSaveState = (st) => {

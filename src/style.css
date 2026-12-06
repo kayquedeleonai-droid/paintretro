@@ -392,3 +392,7 @@ input, select { font: inherit; color: inherit; }
 .texthumb { width: 100%; aspect-ratio: 1; border-radius: 6px; background: #1b1d22; display: block; }
 
 .layer.multi { background: rgba(94,230,217,.08); box-shadow: inset 2px 0 0 var(--acc); }
+
+.toast.warn { border-color: #ffb454; }
+.toast.warn svg { color: #ffb454; }
+.gpuinfo svg { width: 12px; height: 12px; }

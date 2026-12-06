@@ -74,6 +74,7 @@ class App {
     cv.addEventListener('webglcontextrestored', () => { sessionStorage.setItem('pr-autorecover', '1'); location.reload(); });
     setTimeout(() => this.checkRecovery(), 300);
     initPWA(this);
+    setTimeout(() => this.detectGPU(), 600);
     if (!this.gpu.floatOK) toast('Seu navegador não suporta texturas float: alguns recursos ficam limitados.', 'err', 6000);
   }
 
@@ -490,6 +491,33 @@ class App {
     this.dirtyDoc();
   }
   // ---------------- smart materials ----------------
+  // ---------------- GPU in use ----------------
+  // The page always asks the browser for the high-performance GPU (powerPreference). Which GPU the browser really
+  // uses on a laptop with two GPUs is decided by Windows per program, so we show it and explain how to switch.
+  detectGPU() {
+    const gl = this.gpu.r.getContext(); let name = 'GPU';
+    try { const ext = gl.getExtension('WEBGL_debug_renderer_info'); name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); } catch { /* ignore */ }
+    const clean = String(name).replace(/^ANGLE \(/, '').replace(/\)$/, '').replace(/Direct3D.*$/i, '').replace(/,\s*$/, '').replace(/^(NVIDIA|AMD|Intel)[^,]*,\s*/i, '').replace(/\(0x[0-9a-f]+\)/ig, '').trim();
+    const soft = /swiftshader|llvmpipe|basic render|software|microsoft basic/i.test(name);
+    const integrated = !soft && /intel|uhd|iris|hd graphics|radeon\(tm\) graphics|radeon graphics|vega \d+ graphics|apple m\d/i.test(name) && !/arc a\d/i.test(name);
+    this.gpuName = clean || name; this.gpuKind = soft ? 'soft' : integrated ? 'integrated' : 'ok';
+    this.ui.setGPU?.(this.gpuName.slice(0, 40), this.gpuKind);
+    if (this.gpuKind !== 'ok') toast(soft ? 'O navegador está desenhando SEM placa de vídeo (modo software): tudo fica muito lento. Clique no aviso da barra de baixo.' : `Usando a placa integrada (${this.gpuName}). Se o PC tiver placa de vídeo dedicada, clique no aviso da barra de baixo para usar ela.`, 'warn', 9000);
+  }
+  gpuHelp() {
+    const soft = this.gpuKind === 'soft';
+    modal({ title: 'Usar a placa de vídeo', icon: 'cpu', body: h('div', { style: { maxWidth: '520px', lineHeight: 1.55, fontSize: '13px' } },
+      h('p', {}, h('b', {}, 'Em uso agora: '), this.gpuName || '—'),
+      h('p', {}, 'O PaintRetro já pede ao navegador a placa de alto desempenho. Mas quem escolhe qual placa o navegador usa é o Windows, por programa. Para garantir:'),
+      h('ol', { style: { paddingLeft: '18px' } },
+        h('li', {}, 'Windows: Configurações → Sistema → Tela → Elementos gráficos.'),
+        h('li', {}, 'Adicione o seu navegador (Chrome: chrome.exe · Edge: msedge.exe). O app instalado usa o mesmo programa.'),
+        h('li', {}, 'Clique nele → Opções → "Alto desempenho" (a sua placa dedicada) → Salvar.'),
+        h('li', {}, 'Feche TODAS as janelas do navegador e abra de novo.')),
+      soft ? h('p', { style: { color: '#ffb454' } }, 'Modo software: verifique também se a aceleração está ligada — Chrome: chrome://settings/system · Edge: edge://settings/system → "Usar aceleração de gráficos quando disponível" ligado → Reiniciar. E atualize o driver da placa de vídeo.') : null,
+      h('p', { style: { opacity: 0.7 } }, 'Placa NVIDIA: também dá pelo Painel de Controle NVIDIA → Gerenciar configurações 3D → Configurações do programa → navegador → "Processador NVIDIA de alto desempenho".')) });
+  }
+
   // ---------------- texture library ----------------
   texRefCanvas(ref) { return refCanvas(ref); }
   texUserList() { return userTextures(); }
