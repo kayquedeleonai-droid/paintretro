@@ -58,6 +58,40 @@ export class Baker {
     return out;
   }
 
+  // Shadow map for the stylized light's cast shadow. type: 0 sun / 3 rect (orthographic along -dir), 1 point / 2 spot (perspective from LP).
+  shadowMap(geometry, dir, type, dist, cone) {
+    const r = this.gpu.r; const res = 2048;
+    if (!this._sm) {
+      this._sm = new THREE.WebGLRenderTarget(res, res, { depthBuffer: true });
+      this._sm.depthTexture = new THREE.DepthTexture(res, res, THREE.UnsignedIntType);
+      this._smScene = new THREE.Scene();
+      this._smMesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false }));
+      this._smMesh.frustumCulled = false; this._smScene.add(this._smMesh);
+    }
+    this._smMesh.geometry = geometry;
+    const bs = geometry.boundingSphere; const R = bs.radius * 1.05;
+    let cam;
+    if (type === 1 || type === 2) {
+      const pos = dir.clone().multiplyScalar(dist);
+      const toC = bs.center.clone().sub(pos); const dC = toC.length();
+      const fovFit = THREE.MathUtils.radToDeg(2 * Math.asin(Math.min(0.999, R / Math.max(dC, R * 1.001))));
+      const fov = type === 2 ? Math.min(170, Math.max(cone * 2 + 4, 10)) : Math.min(170, fovFit);
+      cam = new THREE.PerspectiveCamera(fov, 1, Math.max(0.01, dC - R * 1.2), dC + R * 1.2);
+      cam.position.copy(pos);
+      cam.up.set(Math.abs(dir.y) > 0.99 ? 1 : 0, Math.abs(dir.y) > 0.99 ? 0 : 1, 0);
+      cam.lookAt(type === 2 ? new THREE.Vector3(0, 0, 0) : bs.center);
+    } else {
+      cam = new THREE.OrthographicCamera(-R, R, R, -R, 0.01, R * 4);
+      cam.position.copy(bs.center).addScaledVector(dir, R * 2);
+      cam.up.set(Math.abs(dir.y) > 0.99 ? 1 : 0, Math.abs(dir.y) > 0.99 ? 0 : 1, 0);
+      cam.lookAt(bs.center);
+    }
+    cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+    const prev = r.getRenderTarget();
+    r.setRenderTarget(this._sm); r.clear(true, true, false); r.render(this._smScene, cam); r.setRenderTarget(prev);
+    return { tex: this._sm.depthTexture, vp: new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), texel: 1 / res, persp: type === 1 || type === 2, bias: (type === 1 || type === 2) ? 0.008 : R * 2 / res * 2.5, eps: (type === 1 || type === 2) ? 0.00012 : 0.0006 };
+  }
+
   // Ambient occlusion, accumulated over many directions. Async (yields to keep the UI alive).
   async ao(size, geometry, onProgress, dirs = 96) {
     const g = this.gpu; const r = g.r;

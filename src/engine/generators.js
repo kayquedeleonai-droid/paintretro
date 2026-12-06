@@ -31,6 +31,11 @@ export const GENERATORS = {
       { k: 'rh', t: 'range', v: 0.5, min: 0.05, max: 3, step: 0.01, label: 'Altura do retângulo' },
       { k: 'rrot', t: 'range', v: 0, min: -180, max: 180, step: 1, label: 'Giro do retângulo', unit: '°' },
       { k: 'edgeS', t: 'range', v: 0.15, min: 0, max: 1, step: 0.01, label: 'Borda do cone/retângulo' },
+      { k: 'cast', t: 'range', v: 0, min: 0, max: 1, step: 0.01, label: 'Sombra projetada: opacidade' },
+      { k: 'castSoft', t: 'range', v: 0.25, min: 0, max: 1, step: 0.01, label: 'Sombra projetada: suavidade' },
+      { k: 'castHard', t: 'range', v: 0.7, min: 0, max: 1, step: 0.01, label: 'Sombra projetada: dureza da borda' },
+      { k: 'castBrush', t: 'range', v: 0.4, min: 0, max: 1, step: 0.01, label: 'Sombra projetada: borda pincelada' },
+      { k: 'castC', t: 'color', v: '#2c2640', label: 'Cor da sombra projetada' },
       { k: 'term', t: 'range', v: 0.15, min: -0.8, max: 0.8, step: 0.01, label: 'Posição do terminador' },
       { k: 'hard', t: 'range', v: 0.75, min: 0, max: 1, step: 0.01, label: 'Dureza do terminador' },
       { k: 'midW', t: 'range', v: 0.35, min: 0, max: 1, step: 0.01, label: 'Largura do meio-tom' },
@@ -85,6 +90,14 @@ export const GENERATORS = {
       float bn = 0.65 * fbm01(br + SEED, 3) + 0.35 * fbm01(br * vec3(1.0, 2.7, 2.7) + SEED * 1.7, 2); bn = clamp((bn - 0.5) * 3.2 + 0.5, 0.0, 1.0); bn = floor(bn * 4.0 + 0.5) / 4.0;
       float bv = (bn - 0.5) * 2.0;
       float gn = (fbm01(P * 220.0 + SEED * 3.1, 2) - 0.5) * 2.0;
+      // cast shadow: painted-looking edge (brush noise moves the lookup and the threshold), adjustable softness/hardness
+      float cv = 1.0;
+      if (p_cast > 0.001) {
+        vec2 wob = vec2(bv, (fbm01(br.yzx * 1.3 + SEED, 3) - 0.5) * 2.0) * p_castBrush * 4.0;
+        float v0 = castVis(P, N, L, 0.5 + p_castSoft * 22.0, wob) + bv * p_castBrush * 0.25;
+        float hw = mix(0.5, 0.02, p_castHard);
+        cv = mix(1.0, smoothstep(0.5 - hw, 0.5 + hw, v0), p_cast);
+      }
       float k = beam * smoothstep(0.0, 0.25 + 0.35*(1.0 - p_hard), att);
       float d = (p_ltype > 0.5 ? dot(N, L) : mix(-1.0, dot(N, L), k)) + bv * p_bTerm * p_bAmt * 0.3;
       float lit = smoothstep(p_term - sw, p_term + sw, d);
@@ -107,6 +120,8 @@ export const GENERATORS = {
       // bounce light from below: faces looking down never go fully black (AssaultCube style)
       float fb = smoothstep(1.0 - p_fillW*1.6, 1.0 - p_fillW*1.6 + sw*0.6 + 0.05, -N.y) * mix(1.0, 0.6, AO < 0.5 ? 1.0 : 0.0);
       col = mix(col, max(col, p_fillC), fb * p_fill);
+      // the cast shadow tints toward its own color (on top of the ramp), only where the surface faces the light
+      if (p_cast > 0.001) { float facing = smoothstep(p_term - sw - 0.15, p_term + sw, dot(N, L)) * (p_ltype > 0.5 ? beam : 1.0); col = mix(col, mix(p_castC, col, cv), facing); }
       col = max(col, mix(p_shadow, p_mid, p_floorV));
       // intensity: scale the departure from the neutral mid-tone (lights and shadows separately)
       vec3 dv = col - p_mid; float dl = dot(dv, vec3(0.299, 0.587, 0.114));
@@ -733,12 +748,13 @@ export function generatorMaterial(type, asMask = false) {
   const g = GENERATORS[type];
   const all = [...g.params, ...(g.extra || []), ...EDGE_PARAMS];
   const decl = all.map((p) => p.t === 'points' ? `uniform vec4 p_${p.k}[16]; uniform float p_${p.k}N;` : `uniform ${p.t === 'color' ? 'vec3' : p.t === 'env' ? 'sampler2D' : 'float'} p_${p.k};`).join('\n');
-  const uniforms = { uAO: { value: null }, uEdge: { value: null }, uTile: { value: false }, uHP: { value: null } };
+  const uniforms = { uAO: { value: null }, uEdge: { value: null }, uTile: { value: false }, uHP: { value: null }, uSM: { value: null }, uLVP: { value: new THREE.Matrix4() }, uSMOn: { value: false }, uSMTexel: { value: 1 / 2048 }, uSMBias: { value: 0.002 }, uSMEps: { value: 0.0004 } };
   for (const p of all) { if (p.t === 'points') { uniforms['p_' + p.k] = { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }; uniforms['p_' + p.k + 'N'] = { value: 0 }; } else uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : p.t === 'env' ? null : 0 }; }
   const mat = new THREE.ShaderMaterial({
     vertexShader: UV_VERT,
     fragmentShader: `
       uniform sampler2D uAO; uniform sampler2D uEdge; uniform bool uTile; uniform sampler2D uHP;
+      uniform sampler2D uSM; uniform mat4 uLVP; uniform bool uSMOn; uniform float uSMTexel; uniform float uSMBias; uniform float uSMEps;
       ${decl}
       varying vec3 vPos; varying vec3 vNrm; varying vec2 vUv;
       ${NOISE}
@@ -758,6 +774,22 @@ export function generatorMaterial(type, asMask = false) {
       }
       float levels(float x, float t, float c){ x += edgeBreak()*0.45; return clamp((x-t)*c+0.5, 0.0, 1.0); }
       vec3 dirFromAngles(float az, float el){ az=radians(az); el=radians(el); return normalize(vec3(cos(el)*sin(az), sin(el), cos(el)*cos(az))); }
+      // cast-shadow visibility (1 = lit, 0 = in shadow): PCF with an adjustable radius, jittered by 'wob' for painted edges
+      float castVis(vec3 p, vec3 n, vec3 l, float radius, vec2 wob){
+        if(!uSMOn) return 1.0;
+        float slope = 1.0 - clamp(dot(n, l), 0.0, 1.0);
+        vec4 c = uLVP * vec4(p + n * uSMBias * (1.0 + 3.0 * slope), 1.0);
+        vec3 q = c.xyz / c.w * 0.5 + 0.5;
+        if(q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
+        q.xy += wob * uSMTexel;
+        float rr = max(radius, 0.5); float vis = 0.0; float cnt = 0.0;
+        for(int j=-3;j<=3;j++) for(int i=-3;i<=3;i++){
+          vec2 o = vec2(float(i), float(j)) / 3.0 * rr * uSMTexel;
+          float d = texture2D(uSM, q.xy + o).r;
+          vis += (q.z - uSMEps * (1.0 + 2.0 * slope + length(wob) * 0.5) <= d) ? 1.0 : 0.0; cnt += 1.0;
+        }
+        return vis / cnt;
+      }
       float post(float x, float s){ return s > 1.5 ? floor(clamp(x,0.0,1.0)*(s-0.0001))/(s-1.0) : x; }
       const float EDGE_K = 2.5; // edge map is baked 2.5x wider than the classic range; E keeps the classic scale, EW goes wider
       vec4 gen(){ ${g.body} }

@@ -321,6 +321,14 @@ export class TextureSet {
     const mat = generatorMaterial(L.genType);
     applyParams(mat, L.genType, L.params, L);
     mat.uniforms.uAO.value = this.aoMap.texture; mat.uniforms.uEdge.value = this.edgeMap.texture; mat.uniforms.uTile.value = !!this.model?.tile; mat.uniforms.uHP.value = this.hpMap?.texture || null;
+    const pr = L.params || {};
+    mat.uniforms.uSMOn.value = false;
+    if (L.genType === 'light' && pr.cast > 0.001 && !this.model?.tile) {
+      const az = THREE.MathUtils.degToRad(pr.az), el = THREE.MathUtils.degToRad(pr.el);
+      const dir = new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).normalize();
+      const sm = this.baker.shadowMap(this.model.geometry, dir, Math.round(pr.ltype || 0), pr.dist ?? 1.6, pr.cone ?? 30);
+      const u = mat.uniforms; u.uSM.value = sm.tex; u.uLVP.value.copy(sm.vp); u.uSMOn.value = true; u.uSMTexel.value = sm.texel; u.uSMBias.value = sm.bias; u.uSMEps.value = sm.eps;
+    }
     this.gpu.runUV(mat, L.content, true, [0, 0, 0, 0]);
     L.rev++; this.dirty = true;
   }
