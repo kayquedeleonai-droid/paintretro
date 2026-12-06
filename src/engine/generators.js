@@ -262,6 +262,67 @@ export const GENERATORS = {
       if(p_steps > 1.5){ float l = dot(col, vec3(0.299,0.587,0.114)); float qv = post(l, p_steps); col *= qv/max(l,1e-3); }
       return vec4(col, 1.0);`,
   },
+  pbrmat: {
+    name: 'Material (metal / rugosidade)', icon: 'gem', blend: 0, opacity: 1,
+    desc: 'Material completo gravado na cor: cor base, metálico, rugosidade (com manchas), reflexo de ambiente HDR, brilho da luz e imperfeições. O reflexo e o brilho aparecem de verdade na textura final.',
+    params: [
+      { k: 'color', t: 'color', v: '#8d949b', label: 'Cor base' },
+      { k: 'metal', t: 'range', v: 1, min: 0, max: 1, step: 0.01, label: 'Metálico' },
+      { k: 'rough', t: 'range', v: 0.35, min: 0.02, max: 1, step: 0.01, label: 'Rugosidade' },
+      { k: 'rv', t: 'range', v: 0.25, min: 0, max: 1, step: 0.01, label: 'Manchas de rugosidade' },
+      { k: 'rvS', t: 'range', v: 4, min: 0.5, max: 40, step: 0.1, label: 'Tamanho das manchas' },
+      { k: 'bump', t: 'range', v: 0.06, min: 0, max: 2, step: 0.01, label: 'Imperfeições (relevo)' },
+      { k: 'bumpS', t: 'range', v: 8, min: 1, max: 120, step: 0.5, label: 'Escala das imperfeições' },
+      { k: 'env', t: 'env', v: 'sky', label: 'Ambiente (reflexo)' },
+      { k: 'exposure', t: 'range', v: 1.8, min: 0.1, max: 4, step: 0.01, label: 'Exposição do reflexo' },
+      { k: 'rot', t: 'range', v: 0, min: -180, max: 180, step: 1, label: 'Girar ambiente', unit: '°' },
+      { k: 'vaz', t: 'range', v: 30, min: -180, max: 180, step: 1, label: 'Visto de (direção)', unit: '°' },
+      { k: 'vel', t: 'range', v: 20, min: -89, max: 89, step: 1, label: 'Visto de (altura)', unit: '°' },
+      { k: 'lightC', t: 'color', v: '#fff3dc', label: 'Cor da luz' },
+      { k: 'spec', t: 'range', v: 1, min: 0, max: 4, step: 0.01, label: 'Brilho da luz (especular)' },
+      { k: 'diffuse', t: 'range', v: 0.8, min: 0, max: 2, step: 0.01, label: 'Luz difusa' },
+      { k: 'fresnel', t: 'range', v: 0.6, min: 0, max: 1, step: 0.01, label: 'Fresnel (borda reflete mais)' },
+      { k: 'edge', t: 'range', v: 0.3, min: 0, max: 1, step: 0.01, label: 'Brilho na quina' },
+      { k: 'ao', t: 'range', v: 0.6, min: 0, max: 1, step: 0.01, label: 'Oclusão' },
+      { k: 'steps', t: 'range', v: 0, min: 0, max: 8, step: 1, label: 'Faixas (cel)' },
+      { k: 'seed', t: 'seed', v: 3, label: 'Semente' },
+    ],
+    actions: [{ id: 'cam', label: 'Usar ângulo da câmera', icon: 'camera' }, { id: 'load', label: 'Carregar HDR / panorama', icon: 'image-plus' }],
+    body: `
+      // micro-imperfections bend the normal (reflections wobble like a real surface)
+      vec3 Nn = N;
+      if (p_bump > 0.001) {
+        float e = 0.6 / p_bumpS; vec3 q = P * p_bumpS + SEED;
+        float h0 = fbm(q, 3);
+        vec3 g = vec3(fbm(q + vec3(e*p_bumpS,0.0,0.0), 3) - h0, fbm(q + vec3(0.0,e*p_bumpS,0.0), 3) - h0, fbm(q + vec3(0.0,0.0,e*p_bumpS), 3) - h0);
+        g -= N * dot(g, N); Nn = normalize(N - g * p_bump * 1.5);
+      }
+      float r = clamp(p_rough + (fbm01(P * p_rvS + SEED * 1.3, 4) - 0.5) * 2.0 * p_rv, 0.02, 1.0);
+      vec3 V = dirFromAngles(p_vaz, p_vel);
+      vec3 R = reflect(-V, Nn);
+      float a = radians(p_rot);
+      vec3 Rr = vec3(cos(a)*R.x + sin(a)*R.z, R.y, -sin(a)*R.x + cos(a)*R.z);
+      vec2 euv = vec2(atan(Rr.x, -Rr.z)/6.2831853 + 0.5, 0.5 + asin(clamp(Rr.y,-1.0,1.0))/3.14159265);
+      vec3 env = textureLod(p_env, euv, r * 7.0).rgb * p_exposure; env = 1.0 - exp(-env * 1.4);
+      vec3 Nr = vec3(cos(a)*Nn.x + sin(a)*Nn.z, Nn.y, -sin(a)*Nn.x + cos(a)*Nn.z);
+      vec2 nuv = vec2(atan(Nr.x, -Nr.z)/6.2831853 + 0.5, 0.5 + asin(clamp(Nr.y,-1.0,1.0))/3.14159265);
+      vec3 irr = textureLod(p_env, nuv, 8.0).rgb * p_exposure; irr = 1.0 - exp(-irr * 1.4);
+      vec3 albedo = p_color;
+      vec3 F0 = mix(vec3(0.04), albedo, p_metal);
+      float fr = pow(1.0 - max(dot(Nn, V), 0.0), 5.0);
+      vec3 F = F0 + (1.0 - F0) * fr * p_fresnel * (1.0 - r * 0.7);
+      vec3 L = uRlL; vec3 H = normalize(L + V);
+      float nl = max(dot(Nn, L), 0.0); float nh = max(dot(Nn, H), 0.0);
+      float a2 = pow(r, 4.0); float dd = nh*nh*(a2 - 1.0) + 1.0; float D = a2 / (3.14159 * dd*dd);
+      vec3 diff = albedo * (1.0 - p_metal) * (irr + p_lightC * nl) * p_diffuse;
+      vec3 specE = env * F * mix(1.0, 0.55, r);
+      vec3 specL = p_lightC * min(D, 40.0) * nl * F * p_spec * 0.25;
+      vec3 col = diff + specE + specL;
+      col = mix(col, col + vec3(0.35) * (1.0 - r), smoothstep(0.75, 0.98, E.r) * p_edge);
+      col *= mix(1.0, AO, p_ao);
+      if (p_steps > 1.5) { float l = dot(col, vec3(0.299,0.587,0.114)); float qq = post(l, p_steps); col *= qq / max(l, 1e-3); }
+      return vec4(clamp(col, 0.0, 1.0), 1.0);`,
+  },
   hdr: {
     name: 'Reflexo HDR', icon: 'aperture', blend: 0, opacity: 1,
     desc: 'Grava o reflexo de um ambiente HDR na cor (metal cromado, pintado). Use máscara para limitar ao metal.',
@@ -916,7 +977,7 @@ export const NO_RELIEF = new Set(['light', 'gradient', 'fill', 'ao']);
 export const EDGE_GENS = new Set(['dirt', 'rust', 'dust', 'moss', 'grunge', 'edgewear', 'peel', 'snow', 'burn']);
 
 export const MASK_ORDER = ['m_edges', 'm_cavity', 'm_ao', 'm_dir', 'm_height', 'm_streak', 'm_noise', 'm_hp', 'dirt', 'rust', 'dust', 'edgewear', 'grunge', 'scratches', 'moss', 'snow', 'peel', 'burn'];
-export const GEN_ORDER = ['hpdetail', 'light', 'hdr', 'metal', 'diag', 'brushed', 'burn', 'peel', 'camo', 'wood', 'rope', 'fabric', 'moss', 'snow', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
+export const GEN_ORDER = ['hpdetail', 'light', 'pbrmat', 'hdr', 'metal', 'diag', 'brushed', 'burn', 'peel', 'camo', 'wood', 'rope', 'fabric', 'moss', 'snow', 'edgewear', 'edges', 'dirt', 'rust', 'dust', 'scratches', 'grunge', 'handpaint', 'ao', 'gradient', 'fill'];
 
 export function defaultParams(type) {
   const g = GENERATORS[type]; const o = {};
