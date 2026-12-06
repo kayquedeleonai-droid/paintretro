@@ -304,6 +304,9 @@ export class TextureSet {
       const ai = this.layers.findIndex((l) => l.id === this.activeId);
       index = ai >= 0 ? ai + 1 : this.layers.length;
       if (L._parentSet !== true && ai >= 0) L.parent = this.layers[ai].parent ?? null;
+      // new top-level layers go under the stylized light, so the light keeps shading everything (pass the light to move it)
+      const isLight = L.type === 'gen' && L.genType === 'light';
+      if (!isLight && (L.parent == null)) { const li = this.layers.findIndex((l) => l.parent == null && l.type === 'gen' && l.genType === 'light' && l.visible); if (li >= 0 && index > li) index = li; }
     }
     this.layers.splice(index, 0, L);
     this.activeId = L.id; this.editMask = false;

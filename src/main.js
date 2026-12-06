@@ -697,6 +697,11 @@ class App {
   }
 
   async genAction(L, id) {
+    if (id === 'top') {
+      if (L.parent != null) { const prev = L.parent; L.parent = null; this.pushStruct('Soltar da pasta', () => { L.parent = prev; this.tex.changed(); }, () => { L.parent = null; this.tex.changed(); }); }
+      this.moveLayer(L, this.tex.layers.length - 1); this.ui.refreshLayers();
+      return toast('Luz no topo: agora ilumina todas as camadas e pastas abaixo dela.', 'ok');
+    }
     if (id === 'cam') {
       const d = this.viewport.camera.position.clone().sub(this.viewport.orbit.target).normalize();
       const before = { ...L.params };
