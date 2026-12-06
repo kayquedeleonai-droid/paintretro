@@ -46,6 +46,7 @@ export function buildUI(A) {
     h('div.grp', {}, undoB, redoB),
     layoutSeg,
     h('div.grp', {}, litB, wireB, pixB, mapB, retroB),
+    h('button.btn.ghost', { onclick: () => A.openForge(), tip: 'Editor de nós de shapes procedurais' }, icon('hammer'), 'Forja'),
     h('div.spacer'), saveState, projName,
     ib('keyboard', 'Atalhos', () => showKeys()),
     h('button.btn.primary', { onclick: () => U.openExport(), tip: 'Exportar textura|Ctrl+E' }, icon('download'), 'Exportar'));
@@ -64,6 +65,7 @@ export function buildUI(A) {
   const toolbar = h('nav.toolbar', {},
     tools.map(([id, ic, tip]) => (toolBtns[id] = ib(ic, tip, () => A.setTool(id)))),
     ib('type', 'Texto projetado|T', () => { A.setTool('stamp'); U.setLeftTab('text'); }),
+    ib('hammer', 'Forja: shapes procedurais por nós (rebites, parafusos, painéis…)|F2', () => A.openForge()),
     h('hr'), symB, restrictB, h('hr'),
     h('div.swatches', {}, c2, c1),
     ib('arrow-left-right', 'Trocar cores|X', () => A.swapColors(), { class: 'sm' }));

@@ -295,3 +295,33 @@ input, select { font: inherit; color: inherit; }
 .layer .chev svg { width: 13px; height: 13px; }
 .layer .thumb.ico { display: grid; place-items: center; color: var(--acc); background: var(--bg3); }
 .layer .thumb.ico svg { width: 17px; height: 17px; }
+
+/* forge */
+.forge { position: fixed; left: 0; right: 0; top: 46px; bottom: 26px; z-index: 600; display: grid; grid-template-rows: 48px 1fr; grid-template-columns: 200px 1fr 300px; grid-template-areas: 'top top top' 'pal board side'; background: var(--bg0); }
+.fg-top { grid-area: top; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--bg1); }
+.fg-top b { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.fg-top b svg { width: 17px; height: 17px; color: var(--acc); }
+.fg-pal { grid-area: pal; overflow-y: auto; padding: 8px; border-right: 1px solid var(--line); background: var(--bg2); }
+.fg-add { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--tx1); cursor: pointer; text-align: left; font-size: 12px; }
+.fg-add:hover { background: var(--bg4); color: var(--tx0); }
+.fg-add svg { width: 15px; height: 15px; color: var(--acc); }
+.fg-board { grid-area: board; position: relative; overflow: hidden; background: radial-gradient(circle at 1px 1px, #22262e 1px, transparent 0) 0 0/22px 22px, #0b0c0f; cursor: grab; touch-action: none; }
+.fg-inner { position: absolute; left: 0; top: 0; width: 1px; height: 1px; transform-origin: 0 0; }
+.fg-wires { position: absolute; left: 0; top: 0; width: 6000px; height: 4000px; overflow: visible; pointer-events: none; }
+.fg-wires .w { fill: none; stroke: #5ee6d9; stroke-width: 2.2; opacity: .85; }
+.fg-wires .w.t { stroke-dasharray: 6 4; }
+.fg-node { position: absolute; min-width: 170px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.45); cursor: default; user-select: none; }
+.fg-node.sel { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc), 0 8px 24px rgba(0,0,0,.45); }
+.fg-node.outnode { border-color: #2c6b66; }
+.fg-head { display: flex; align-items: center; gap: 7px; padding: 8px 10px; border-bottom: 1px solid var(--line); font-weight: 600; cursor: move; position: relative; }
+.fg-head svg { width: 14px; height: 14px; color: var(--acc); }
+.fg-ins { padding: 6px 0; }
+.fg-in { display: flex; align-items: center; gap: 8px; height: 22px; padding-left: 0; color: var(--tx2); font-size: 11px; position: relative; }
+.fg-port { width: 12px; height: 12px; border-radius: 50%; background: #0b0c0f; border: 2px solid var(--acc); cursor: crosshair; flex-shrink: 0; }
+.fg-port.in { margin-left: -7px; }
+.fg-port.out { position: absolute; right: -7px; top: 50%; transform: translateY(-50%); }
+.fg-port:hover { background: var(--acc); }
+.fg-side { grid-area: side; overflow-y: auto; padding: 12px; border-left: 1px solid var(--line); background: var(--bg2); }
+.fg-prevwrap { border-radius: 10px; overflow: hidden; border: 1px solid var(--line2); margin-bottom: 8px; }
+.fg-prev { width: 100%; display: block; image-rendering: auto; }
+.fg-params .sl { margin-bottom: 5px; }

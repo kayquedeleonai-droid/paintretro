@@ -158,6 +158,12 @@ export function registerStamp(id, rgba) {
   x.drawImage(rgba, (S - w) / 2, (S - hh) / 2, w, hh);
   rgbaCache[id] = c; delete cache[id]; return c;
 }
+// Forge stamp: color (RGBA) + mask/height canvas (r = mask, g = height) for relief lighting.
+export function registerForgeStamp(id, rgba, mh) {
+  registerStamp(id, rgba);
+  const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, S, S); x.drawImage(mh, 0, 0, S, S);
+  cache[id] = c; return c;
+}
 function alphaFromRGBA(rgba) {
   const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d'); x.drawImage(rgba, 0, 0);
   const d = x.getImageData(0, 0, S, S); for (let i = 0; i < d.data.length; i += 4) { const a = d.data[i + 3]; d.data[i] = d.data[i + 1] = d.data[i + 2] = a; d.data[i + 3] = 255; }

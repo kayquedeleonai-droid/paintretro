@@ -9,7 +9,8 @@ import { Painter } from './engine/painter.js';
 import { History, pixelEntry } from './engine/history.js';
 import { Viewport } from './engine/viewport.js';
 import { loadModelBuffer, makeDemoModel, MODEL_EXTS } from './engine/model.js';
-import { BRUSH_PRESETS, registerStamp } from './engine/brushes.js';
+import { BRUSH_PRESETS, registerStamp, registerForgeStamp } from './engine/brushes.js';
+import { Forge } from './forge/editor.js';
 import { GENERATORS } from './engine/generators.js';
 import { h, icon, initTooltips, toast, modal, seg, toggle, pickFile, download, hex2rgb, menu } from './ui/dom.js';
 import { buildUI } from './ui/panels.js';
@@ -660,6 +661,16 @@ class App {
     if (!silent) { this.setTool('stamp'); toast('Arraste no modelo: distância = tamanho, direção = rotação.'); }
   }
 
+  openForge() { if (!this.forge) this.forge = new Forge(this); this.forge.open(); }
+  useForgeStamp(rgba, mh, o) {
+    const id = 'forge-' + Date.now();
+    registerForgeStamp(id, rgba, mh);
+    this.S.brush = { ...this.S.brush, alpha: id, presetId: id, image: true, relief: o.relief, reliefLight: o.light, angleJitter: 0, sizeJitter: 0, scatter: 0, flow: 1, spacing: o.asBrush ? 0.25 : 2, projection: this.S.brush.projection || 'surface', angleMode: o.asBrush ? 1 : 0 };
+    this.painter.brushAlpha = null; this.brushChanged();
+    this.setTool(o.asBrush ? 'brush' : 'stamp');
+    toast(o.asBrush ? 'Shape da Forja virou pincel: pinte em traço.' : 'Shape da Forja pronto: clique e arraste no modelo.', 'ok');
+  }
+
   jitterColor(hex) {
     const b = this.S.brush; const c = new THREE.Color(...hex2rgb(hex));
     if (b.hueJ || b.satJ || b.valJ) {
@@ -738,7 +749,9 @@ class App {
     addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
       const k = e.key.toLowerCase(); const mod = e.ctrlKey || e.metaKey;
+      if (this.forge?.el && this.forge.el.style.display !== 'none') return;
       if (k === ' ') { this._space(true); e.preventDefault(); return; }
+      if (e.key === 'F2') { e.preventDefault(); this.openForge(); return; }
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
       if (mod && k === 'y') { e.preventDefault(); this.redo(); return; }
       if (mod && k === 's') { e.preventDefault(); this.saveProject(e.shiftKey); return; }

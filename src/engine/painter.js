@@ -316,7 +316,7 @@ export class Painter {
     u.uAngleFade.value = b.angleFade ?? 0.15;
     u.uSmart.value = b.smart || 0; u.uSmartTh.value = b.smartTh ?? 0.5; u.uSmartSoft.value = b.smartSoft ?? 0.1; u.uSmartInv.value = !!b.smartInv;
     u.uAO.value = maps?.ao || null; u.uEdge.value = maps?.edge || null;
-    u.uRelief.value = b.relief || 0; if (b.relColor) u.uRelColor.value.set(...b.relColor); else u.uRelColor.value.set(1, 1, 1);
+    u.uRelief.value = b.relief || 0; if (b.reliefLight != null) { const a = b.reliefLight * Math.PI / 180; u.uLightDir.value.set(Math.cos(a), Math.sin(a), 0.9).normalize(); } if (b.relColor) u.uRelColor.value.set(...b.relColor); else u.uRelColor.value.set(1, 1, 1);
     const q = surface ? this.queue.filter((d) => d.world) : this.queue;
     for (let i = 0; i < q.length; i += MAX_DABS) {
       const n = Math.min(MAX_DABS, q.length - i);
