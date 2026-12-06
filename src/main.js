@@ -20,7 +20,7 @@ import { GradientTool } from './engine/tools.js';
 import { ParticleSim } from './engine/particles.js';
 import { Selection } from './engine/selection.js';
 import { bakeHighPoly } from './engine/bakehp.js';
-import { SMART_MATERIALS, userMaterials, saveUserMaterial, deleteUserMaterial } from './engine/smartmat.js';
+import { SMART_MATERIALS, FOLDER_DEFAULTS, userMaterials, saveUserMaterial, deleteUserMaterial } from './engine/smartmat.js';
 import { WORLD_UNIT } from './engine/painter.js';
 import { initPWA } from './pwa.js';
 import { UVPlacer } from './ui/uvplace.js';
@@ -364,7 +364,11 @@ class App {
   // one folder per material (Madeira, Metal, Plástico…) with an empty ID mask, ready to pick objects
   newMaterialFolder(name) {
     const G = this.addGroup(false); if (!G) return; G.name = name || 'Material';
+    // material folders go under the lighting layers, so the stylized light still shades them
+    const T = this.tex; const lightIdx = T.layers.findIndex((l) => l.parent == null && l.type === 'gen' && l.genType === 'light');
+    if (G.parent == null && lightIdx >= 0 && T.layers.indexOf(G) > lightIdx) this.moveLayer(G, lightIdx);
     this.tex.activeId = G.id; this.setIdMask(G, [], G.idMask?.mode ?? 0, 'Pasta de material');
+    const base = SMART_MATERIALS.find((m) => m.id === FOLDER_DEFAULTS[G.name]); if (base) this.applySmartMaterial(base, G);
     this.idPick = G.id; this.ui.refreshLayers(); this.ui.refreshProps();
     toast(`Pasta "${G.name}" criada. Clique nos objetos que são ${G.name.toLowerCase()}.`, 'ok', 5000);
   }
@@ -382,19 +386,37 @@ class App {
     this.dirtyDoc();
   }
   // ---------------- smart materials ----------------
-  async smartMenu(anchor) {
+  // into: a folder to put the material inside (defaults to the active folder, if one is selected)
+  async smartMenu(anchor, into) {
     const user = await userMaterials();
+    const G = into !== undefined ? into : (this.tex.active?.type === 'group' ? this.tex.active : null);
     menu(anchor, [
-      ...SMART_MATERIALS.map((m) => ({ icon: m.icon, label: m.name, run: () => this.applySmartMaterial(m) })),
-      ...(user.length ? ['-', ...user.map((m) => ({ icon: 'package', label: m.name, run: () => this.applySmartMaterial(m) }))] : []),
+      ...SMART_MATERIALS.map((m) => ({ icon: m.icon, label: m.name, run: () => this.applySmartMaterial(m, G) })),
+      ...(user.length ? ['-', ...user.map((m) => ({ icon: 'package', label: m.name, run: () => this.applySmartMaterial(m, G) }))] : []),
       '-',
       { icon: 'upload', label: 'Importar material (.json)', run: () => this.importSmartMaterial() },
       ...(user.length ? [{ icon: 'trash-2', label: 'Apagar materiais salvos…', run: () => this.manageSmartMaterials() }] : []),
     ]);
   }
-  applySmartMaterial(m) {
+  // into = an existing folder (e.g. a material folder with an ID mask): the base layers go inside it
+  applySmartMaterial(m, into = null) {
     if (!this.model) return toast('Abra um modelo primeiro.');
     const T = this.tex; const snap = [...T.layers]; const act = T.activeId;
+    if (into && into.type === 'group') {
+      const kids = T.descendants(into); const first = kids.length ? Math.min(...kids.map((l) => T.layers.indexOf(l))) : T.layers.indexOf(into);
+      let idx = first;
+      for (const it of m.items) {
+        const L = it.type === 'adjust' ? T.createLayer('adjust', null, { adjType: it.adj, params: it.params, opacity: it.opacity, name: it.name })
+          : T.createLayer('gen', it.gen, { params: it.params, opacity: it.opacity, blend: it.blend, name: it.name });
+        L.parent = into.id; L._parentSet = true; T.layers.splice(idx++, 0, L);
+      }
+      T.activeId = into.id; T.changed();
+      const after = [...T.layers];
+      this.pushStruct('Material base', () => { T.layers = [...snap]; T.activeId = act; T.changed(); }, () => { T.layers = [...after]; T.activeId = into.id; T.changed(); });
+      this.dirtyDoc(); this.ui.refreshLayers();
+      toast(`Base "${m.name}" dentro de "${into.name}"`, 'ok');
+      return;
+    }
     const G = T.createLayer('group', null, { name: m.name }); G._parentSet = true; G.parent = null;
     const ai = T.layers.findIndex((l) => l.id === T.activeId);
     let idx = ai >= 0 ? ai + 1 : T.layers.length;

@@ -53,10 +53,37 @@ export const SMART_MATERIALS = [
     { type: 'gen', gen: 'scratches', params: { color: '#6d7074', density: 0.4 } },
     { type: 'gen', gen: 'dust', params: { amount: 0.35 } },
   ] },
+  { id: 'gunmetal', name: 'Metal de arma (escuro)', icon: 'crosshair', items: [
+    { type: 'gen', gen: 'hdr', name: 'Reflexo escuro', params: { env: 'industrial', tint: '#8a929b', blur: 0.4 } },
+    { type: 'gen', gen: 'edgewear', name: 'Quinas gastas', params: { color: '#b9c0c6', width: 0.12 } },
+    { type: 'gen', gen: 'scratches', params: { density: 0.25 }, opacity: 0.45 },
+    { type: 'gen', gen: 'dirt', params: { amount: 0.25 }, opacity: 0.7 },
+  ] },
+  { id: 'painted-metal', name: 'Metal pintado limpo', icon: 'paint-roller', items: [
+    { type: 'gen', gen: 'fill', name: 'Tinta', params: { color: '#5a6248' } },
+    { type: 'gen', gen: 'edgewear', params: { color: '#a8aeb2', width: 0.1 } },
+    { type: 'gen', gen: 'edges', params: { width: 0.08 }, opacity: 0.5 },
+  ] },
+  { id: 'chrome', name: 'Cromado', icon: 'sparkle', items: [
+    { type: 'gen', gen: 'hdr', params: { env: 'studio', tint: '#e8eef4', blur: 0.08, exposure: 1.2 } },
+  ] },
+  { id: 'plastic-color', name: 'Plástico colorido', icon: 'shapes', items: [
+    { type: 'gen', gen: 'fill', name: 'Cor do plástico', params: { color: '#a5462f' } },
+    { type: 'gen', gen: 'edges', params: { width: 0.07 }, opacity: 0.45 },
+    { type: 'gen', gen: 'dust', params: { amount: 0.2 }, opacity: 0.6 },
+  ] },
+  { id: 'rubber', name: 'Borracha', icon: 'circle', items: [
+    { type: 'gen', gen: 'fill', params: { color: '#232325' } },
+    { type: 'gen', gen: 'grunge', params: { color: '#3a3a3d', amount: 0.35, scale: 10 }, opacity: 0.45 },
+    { type: 'gen', gen: 'dust', params: { amount: 0.4 } },
+  ] },
   { id: 'burnt', name: 'Queimado', icon: 'flame', items: [
     { type: 'gen', gen: 'burn', params: { all: 0.45 } },
   ] },
 ];
+
+// default base material for a material folder, by its name
+export const FOLDER_DEFAULTS = { Madeira: 'crate-wood', Metal: 'gunmetal', 'Plástico': 'old-plastic', Borracha: 'rubber', Tecido: 'canvas', Pintura: 'painted-metal' };
 
 export async function userMaterials() { try { return (await kvGet('smartmats')) || []; } catch { return []; } }
 export async function saveUserMaterial(m) { const list = await userMaterials(); list.push(m); await kvSet('smartmats', list); }

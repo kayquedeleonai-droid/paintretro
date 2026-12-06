@@ -518,7 +518,8 @@ export function buildUI(A) {
         h('div.field', {}, seg([['Peça', 0, 'box'], ['Material', 4, 'layers-2'], ['Ilha UV', 2, 'square-dashed-mouse-pointer']], im?.mode ?? 0, (v) => { A.setIdMask(L, [], v, 'Modo do ID'); })),
         h('div.chips', {},
           h('button.chip' + (on ? '.on' : ''), { onclick: () => A.toggleIdPick(L) }, icon(on ? 'check' : 'mouse-pointer-click'), on ? 'Concluir escolha' : 'Escolher objetos'),
-          im?.ids?.length ? h('button.chip', { onclick: () => A.setIdMask(L, [], im.mode, 'Limpar ID') }, icon('eraser'), 'Limpar') : null));
+          im?.ids?.length ? h('button.chip', { onclick: () => A.setIdMask(L, [], im.mode, 'Limpar ID') }, icon('eraser'), 'Limpar') : null,
+          L.type === 'group' ? h('button.chip', { onclick: (e) => A.smartMenu(e.currentTarget, L), tip: 'Coloca um material pronto (metal, madeira, plástico…) dentro desta pasta' }, icon('package'), 'Material base') : null));
     };
     if (L.mask || L.type !== 'paint' || L.type === 'group') {
       propsEl.append(h('div.sec', {}, h('div.sec-h', {}, icon('square-split-horizontal'), 'Máscara'),
