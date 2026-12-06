@@ -183,7 +183,11 @@ export function buildUI(A) {
           h('button.chip', { onclick: () => A.hideSelected() }, icon('eye-off'), 'Esconder'),
           h('button.chip', { onclick: () => A.showAll() }, icon('eye'), 'Mostrar tudo'),
           h('button.chip', { onclick: () => A.invertSelection() }, icon('arrow-left-right'), 'Inverter'),
-          h('button.chip', { onclick: () => A.selectPart(null) }, icon('x'), 'Limpar'))),
+          h('button.chip', { onclick: () => A.selectPart(null) }, icon('x'), 'Limpar')),
+        h('div.hint', { style: { margin: '10px 0 6px' } }, 'Peça grudada em outra (ex.: pecinha colada na tampa)? Selecione e separe pelas ilhas da UV.'),
+        h('div.chips', {},
+          h('button.chip', { onclick: () => { const ids = A.model?.parts.filter((p) => p.selected).map((p) => p.id) || []; if (!ids.length) return toast('Selecione a peça primeiro (Q).'); A.splitParts(ids); } }, icon('scissors'), 'Separar por ilha UV'),
+          h('button.chip', { onclick: () => A.restoreParts() }, icon('undo-2'), 'Restaurar peças'))),
       h('div.sec', {}, h('div.sec-h', {}, icon('boxes'), 'Lista', h('div.spacer'), hoverInfo), partsList));
   };
   U.setHoverPart = (p) => { hoverInfo.textContent = p ? p.name : ''; status.hover.textContent = p ? p.name : ''; };

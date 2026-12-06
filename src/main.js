@@ -176,7 +176,7 @@ class App {
     await new Promise((r) => setTimeout(r, 30));
     this.history.clear();
     this.model = model; this.S.size = size;
-    const n = model.parts.length; const rows = Math.ceil(n / 256);
+    const n = model.parts.length; const rows = Math.ceil((n * 2 + 512) / 256); // headroom for splitting parts
     this.partsTex?.dispose();
     this.partsTex = new THREE.DataTexture(new Uint8Array(256 * rows * 4), 256, rows, THREE.RGBAFormat);
     this.partsTex.magFilter = this.partsTex.minFilter = THREE.NearestFilter;
@@ -209,6 +209,54 @@ class App {
     this.viewport.displayMat.uniforms.uShowSel.value = this.S.tool === 'select' || (this.S.restrict && this.anySelected());
   }
   anySelected() { return this.model?.parts.some((p) => p.selected); }
+
+  // Split parts into their UV islands (a part glued to another by shared vertices, e.g. a small piece welded to a lid).
+  // The first island keeps the original id, the others become new parts, so existing ID masks stay valid.
+  splitParts(ids, silent = false) {
+    const m = this.model; if (!m || !ids.length) return 0;
+    const g = m.geometry; const pa = g.attributes.partId; const ia = g.attributes.islandId; const n = pa.count;
+    if (!m._origPart) m._origPart = Float32Array.from(pa.array);
+    const want = new Set(ids); const firstIsl = new Map(); const pairId = new Map(); let added = 0;
+    for (let i = 0; i < n; i++) {
+      const p = pa.getX(i); if (!want.has(p)) continue;
+      const isl = ia.getX(i);
+      if (!firstIsl.has(p)) firstIsl.set(p, isl);
+      if (firstIsl.get(p) === isl) continue;
+      const key = p + ':' + isl; let id = pairId.get(key);
+      if (id === undefined) {
+        id = m.parts.length; pairId.set(key, id);
+        const src = m.parts[p]; m.parts.push({ id, tris: 0, mesh: src.mesh, visible: src.visible, selected: false, name: `${src.name} · ilha ${[...pairId.keys()].filter((k) => k.startsWith(p + ':')).length + 1}` });
+        added++;
+      }
+      pa.setX(i, id);
+    }
+    if (!added) { if (!silent) toast('Essas peças já têm uma ilha UV só: não há o que separar.'); return 0; }
+    for (const p of m.parts) p.tris = 0;
+    for (let t = 0; t < n / 3; t++) m.parts[pa.getX(t * 3)].tris++;
+    pa.needsUpdate = true;
+    const hi = this.viewport.uvHi?.geometry.attributes.partId; if (hi) { hi.array.set(pa.array); hi.needsUpdate = true; }
+    this.ensurePartsTex();
+    m.splitIds = [...new Set([...(m.splitIds || []), ...ids])];
+    this.updateParts(); this.ui.refreshParts(); this.tex.changed(); this.dirtyDoc();
+    if (!silent) toast(`Separado em ${added} peça(s) nova(s). Agora dá para selecionar cada pedaço sozinho.`, 'ok', 5000);
+    return added;
+  }
+  restoreParts() {
+    const m = this.model; if (!m?._origPart) return toast('As peças já estão no original.');
+    const pa = m.geometry.attributes.partId; pa.array.set(m._origPart); pa.needsUpdate = true;
+    const maxId = m._origPart.reduce((a, b) => Math.max(a, b), 0); m.parts.length = maxId + 1;
+    for (const p of m.parts) p.tris = 0; for (let t = 0; t < pa.count / 3; t++) m.parts[pa.getX(t * 3)].tris++;
+    const hi = this.viewport.uvHi?.geometry.attributes.partId; if (hi) { hi.array.set(pa.array); hi.needsUpdate = true; }
+    m.splitIds = []; m._origPart = null;
+    this.updateParts(); this.ui.refreshParts(); this.tex.changed(); this.dirtyDoc(); toast('Peças restauradas.');
+  }
+  ensurePartsTex() {
+    const n = this.model.parts.length; if (n <= this.partsTex.image.width * this.partsTex.image.height) return;
+    const rows = Math.ceil((n * 2) / 256); this.partsTex.dispose();
+    this.partsTex = new THREE.DataTexture(new Uint8Array(256 * rows * 4), 256, rows, THREE.RGBAFormat);
+    this.partsTex.magFilter = this.partsTex.minFilter = THREE.NearestFilter;
+    this.viewport.displayMat.uniforms.uParts.value = this.partsTex; this.viewport.depthMat.uniforms.uParts.value = this.partsTex; this.tex.partsTex = this.partsTex;
+  }
 
   // ---------------- parts ----------------
   selectPart(id, additive) {
@@ -603,8 +651,8 @@ class App {
     modal({ title: 'Recuperar trabalho?', icon: 'life-buoy', body: h('div', {}, h('div.hint', {}, 'Encontrei um salvamento automático:'), h('div', { style: { margin: '10px 0', fontWeight: 600, fontSize: '13px' } }, meta.name), h('div.hint', {}, `${meta.layers.length} camadas · ${meta.size}px · ${when}`)),
       actions: [{ label: 'Começar do zero' }, { label: 'Recuperar', icon: 'rotate-ccw', primary: true, run: doIt }] });
   }
-  extraState() { return { layout: this.viewport.layout, sym: this.S.sym }; }
-  restoreExtraState(x) { if (x.layout) this.setLayout(x.layout); if (x.sym != null) this.S.sym = x.sym; }
+  extraState() { return { layout: this.viewport.layout, sym: this.S.sym, splitParts: this.model?.splitIds || [] }; }
+  restoreExtraState(x) { if (x.layout) this.setLayout(x.layout); if (x.sym != null) this.S.sym = x.sym; if (x.splitParts?.length) this.splitParts(x.splitParts, true); }
   markSavedFromLoad() { this.unsaved = false; this.ui.setSaveState('saved'); this.history.clear(); }
 
   ensureStrokeTarget() {
