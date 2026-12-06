@@ -37,7 +37,7 @@ export function buildUI(A) {
   const projName = h('div.projname');
   const saveState = h('div.savestate');
   const top = h('header.topbar', {},
-    h('div.logo', { html: LOGO + '<b>Paint<i>Retro</i></b><small>v0.1</small>' }),
+    h('div.logo', { html: LOGO + `<b>Paint<i>Retro</i></b><small title="versão ${__APP_VERSION__}">v${__APP_VERSION__.slice(2, 8)}</small>` }),
     h('div.grp', {},
       ib('folder-open', 'Abrir modelo (OBJ, FBX, GLB)|Ctrl+O', () => A.openModelDialog()),
       ib('file-box', 'Abrir projeto .paintretro', () => A.openProjectDialog()),
@@ -49,7 +49,11 @@ export function buildUI(A) {
     h('div.grp', {}, litB, grayB, wireB, pixB, mapB, retroB),
     h('button.btn.ghost', { onclick: () => A.openForge(), tip: 'Editor de nós de shapes procedurais' }, icon('hammer'), 'Forja'),
     (U.recB = ib('video', 'Gravar vídeo do processo (viewport)', () => A.toggleRecord())),
-    h('div.spacer'), saveState, projName,
+    h('div.spacer'),
+    (U.updB = h('button.btn.primary.pulse', { style: { display: 'none' }, onclick: () => A.applyUpdate?.(), tip: 'Instala a nova versão (seu trabalho é salvo e recuperado automaticamente)' }, icon('refresh-cw'), 'Atualizar')),
+    (U.instB = h('button.btn.ghost', { style: { display: 'none' }, onclick: () => A.installApp?.(), tip: 'Instalar como aplicativo no Windows (abre em janela própria, funciona offline)' }, icon('monitor-down'), 'Instalar app')),
+    saveState, projName,
+    (U.fsB = ib('maximize', 'Tela cheia|F11', () => A.toggleFullscreen?.())),
     ib('keyboard', 'Atalhos', () => showKeys()),
     h('button.btn.primary', { onclick: () => U.openExport(), tip: 'Exportar textura|Ctrl+E' }, icon('download'), 'Exportar'));
 
@@ -340,6 +344,8 @@ export function buildUI(A) {
 
   // ================= RIGHT PANEL (layers + properties) =================
   const layersEl = h('div.layers');
+  layersEl.addEventListener('pointerenter', () => { A.layersHover = true; });
+  layersEl.addEventListener('pointerleave', () => { A.layersHover = false; });
   const propsEl = h('div.props');
   const addGenMenu = (e) => menu(e.currentTarget, GEN_ORDER.map((k) => ({ icon: GENERATORS[k].icon, label: GENERATORS[k].name, run: () => A.addLayer('gen', k) })));
   const right = h('aside.rightpanel', {},
@@ -383,7 +389,8 @@ export function buildUI(A) {
       let maskThumb = null;
       if (L.mask) {
         const mc = thumbs.get(L.id + 'm') || h('canvas', { width: 40, height: 40 }); thumbs.set(L.id + 'm', mc);
-        maskThumb = h('div.thumb' + (on && (T.editMask || L.type !== 'paint') ? '.sel' : ''), { tip: 'Máscara (clique para pintar nela)', onclick: (e) => { e.stopPropagation(); T.activeId = L.id; T.editMask = true; U.refreshLayers(); } }, mc);
+        maskThumb = h('div.thumb' + (on && (T.editMask || L.type !== 'paint') ? '.sel' : ''), { tip: 'Máscara (clique para pintar nela · X/Delete apaga)', onclick: (e) => { e.stopPropagation(); T.activeId = L.id; T.editMask = true; U.refreshLayers(); } }, mc);
+        maskThumb.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); T.activeId = L.id; T.editMask = true; U.refreshLayers(); maskMenu({ clientX: e.clientX, clientY: e.clientY }, L); });
       }
       const nm = h('div.nm', {}, L.name);
       nm.addEventListener('dblclick', (e) => {
@@ -398,7 +405,7 @@ export function buildUI(A) {
         ib(L.visible ? 'eye' : 'eye-off', 'Mostrar/esconder', (e) => { e.stopPropagation(); A.setLayerProp(L, 'visible', !L.visible, L.visible); }, { class: 'sm eye' }),
         chev, thumb, maskThumb,
         h('div.meta', {}, nm, h('div.sub', {}, h('span', {}, blendName), h('span', {}, Math.round(L.opacity * 100) + '%'), on && T.editMask ? h('span', { style: { color: 'var(--acc)' } }, '· máscara') : null)));
-      row.addEventListener('contextmenu', (e) => { e.preventDefault(); T.activeId = L.id; U.refreshLayers(); layerMenu(row, L); });
+      row.addEventListener('contextmenu', (e) => { e.preventDefault(); T.activeId = L.id; U.refreshLayers(); layerMenu({ clientX: e.clientX, clientY: e.clientY }, L); });
       row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/layer', String(L.id)); e.dataTransfer.effectAllowed = 'move'; });
       row.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/layer')) { e.preventDefault(); row.classList.add('dragover'); } });
       row.addEventListener('dragleave', () => row.classList.remove('dragover'));
@@ -412,6 +419,13 @@ export function buildUI(A) {
     U.thumbsDirty = true;
     U.refreshProps();
   };
+  const maskMenu = (at, L) => menu(at, [
+    { icon: 'brush', label: 'Pintar na máscara', run: () => { A.tex.activeId = L.id; A.tex.editMask = true; U.refreshLayers(); } },
+    { icon: 'square', label: 'Encher de branco', run: () => { A.tex.activeId = L.id; A.tex.editMask = true; const c = A.S.color; A.S.color = '#ffffff'; A.fillLayer(false); A.S.color = c; } },
+    { icon: 'eraser', label: 'Encher de preto', run: () => { A.tex.activeId = L.id; A.tex.editMask = true; A.fillLayer(false, true); } },
+    '-',
+    { icon: 'trash-2', label: 'Apagar máscara', key: 'X', run: () => A.removeMask(L) },
+  ]);
   const layerMenu = (anchor, L) => menu(anchor, [
     { icon: 'copy', label: 'Duplicar', run: () => A.duplicateLayer(L) },
     { icon: 'folder-plus', label: 'Colocar num grupo novo', run: () => A.addGroup(true) },
@@ -425,7 +439,7 @@ export function buildUI(A) {
     { icon: 'square-dashed', label: 'Máscara preta', run: () => A.addMask(0, L) },
     { icon: 'x', label: 'Remover máscara', run: () => A.removeMask(L) },
     '-',
-    { icon: 'trash-2', label: 'Apagar camada', run: () => A.deleteLayer(L) },
+    { icon: 'trash-2', label: L.type === 'group' ? 'Apagar grupo' : 'Apagar camada', key: 'X', run: () => A.deleteLayer(L) },
   ]);
   U.refreshThumbs = () => {
     for (const L of A.tex.layers) {
@@ -544,6 +558,8 @@ export function buildUI(A) {
     pbar: h('div.pbar', {}, h('div')),
   };
   const statusEl = h('footer.status', {}, status.model, status.tris, status.parts, status.size, status.hover, status.tool, h('span', {}, icon('pen-tool'), status.pbar));
+  U.setUpdate = (on) => { U.updB.style.display = on ? 'inline-flex' : 'none'; };
+  U.setInstall = (on) => { U.instB.style.display = on ? 'inline-flex' : 'none'; };
   U.setSaveState = (st) => {
     saveState.innerHTML = ''; saveState.className = 'savestate ' + st;
     const t = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -575,6 +591,7 @@ export function buildUI(A) {
     layoutSeg.querySelectorAll('.ib').forEach((b) => b.classList.toggle('on', b.dataset.l === vp.layout));
     litB.classList.toggle('on', !!vp.mode.lit); litB.dataset.tip = ['Visualização: sem luz (clique: luz)', 'Visualização: com luz (clique: modo AC)', 'Visualização: modo AC (clique: sem luz)'][vp.mode.lit ? (vp.mode.lit === 2 ? 2 : 1) : 0] + '|L'; wireB.classList.toggle('on', vp.mode.wire); pixB.classList.toggle('on', !!A.tex.nearestView);
     grayB.classList.toggle('on', !!vp.mode.gray); mapB.classList.toggle('on', vp.mode.mapView !== 0); retroB.classList.toggle('on', A.tex.retro.enabled);
+    U.fsB?.classList.toggle('on', !!document.fullscreenElement);
     U.recB?.classList.toggle('on', !!A.rec); if (U.recB) U.recB.style.color = A.rec ? '#ff5d5d' : '';
     labels.l3.style.display = vp.layout === '2d' ? 'none' : 'flex'; labels.l3.style.left = '12px';
     labels.l2.style.display = vp.layout === '3d' ? 'none' : 'flex'; labels.l2.style.left = vp.layout === 'split' ? (vp.r2d.x + 12) + 'px' : '12px';

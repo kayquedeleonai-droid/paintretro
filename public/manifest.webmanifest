@@ -1,0 +1,22 @@
+{
+  "name": "PaintRetro — pintura 3D handpaint",
+  "short_name": "PaintRetro",
+  "description": "Pinte a textura final direto no modelo 3D, no estilo handpaint/retrô.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#08090b",
+  "theme_color": "#0f1014",
+  "orientation": "landscape",
+  "categories": ["graphics", "design", "productivity"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "file_handlers": [
+    { "action": "/", "accept": { "application/zip": [".paintretro"], "model/obj": [".obj"], "model/gltf-binary": [".glb"], "application/octet-stream": [".fbx", ".md2", ".md3"] } }
+  ]
+}

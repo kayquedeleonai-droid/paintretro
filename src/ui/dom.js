@@ -117,8 +117,12 @@ export function popover(anchor, content, cls = 'pop') {
   closePop();
   const p = h('div.' + cls, {}, content);
   document.body.append(p);
-  const r = anchor.getBoundingClientRect(); const pw = p.offsetWidth, ph = p.offsetHeight;
+  // anchor can be an element or a point ({ clientX, clientY } from a mouse event): the menu opens at the cursor
+  const pt = anchor && anchor.clientX != null && !(anchor instanceof Element);
+  const r = pt ? { left: anchor.clientX, right: anchor.clientX, top: anchor.clientY, bottom: anchor.clientY - 6 } : anchor.getBoundingClientRect();
+  const pw = p.offsetWidth, ph = p.offsetHeight;
   let x = r.left, y = r.bottom + 6;
+  if (pt) { if (x + pw > innerWidth - 8) x = Math.max(8, r.left - pw); if (y + ph > innerHeight - 8) y = Math.max(8, r.top - ph); }
   if (r.left < 120 && cls === 'pop') { x = r.right + 8; y = r.top; }
   if (x + pw > innerWidth - 8) x = r.right - pw;
   if (x < 8) x = 8;
@@ -126,7 +130,7 @@ export function popover(anchor, content, cls = 'pop') {
   p.style.left = x + 'px'; p.style.top = y + 'px';
   openPop = p;
   setTimeout(() => {
-    const off = (e) => { if (!p.contains(e.target) && !anchor.contains(e.target)) { closePop(); document.removeEventListener('pointerdown', off, true); } };
+    const off = (e) => { if (!p.contains(e.target) && !(anchor instanceof Element && anchor.contains(e.target))) { closePop(); document.removeEventListener('pointerdown', off, true); } };
     document.addEventListener('pointerdown', off, true);
   });
   return p;

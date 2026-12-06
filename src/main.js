@@ -22,6 +22,7 @@ import { Selection } from './engine/selection.js';
 import { bakeHighPoly } from './engine/bakehp.js';
 import { SMART_MATERIALS, userMaterials, saveUserMaterial, deleteUserMaterial } from './engine/smartmat.js';
 import { WORLD_UNIT } from './engine/painter.js';
+import { initPWA } from './pwa.js';
 import { saveProjectZip, loadProjectBlob, autosave, findAutosave, recoverAutosave, newUid, saveVersion, loadVersion } from './engine/project.js';
 import { listVersions, deleteVersion, persistStorage } from './engine/storage.js';
 
@@ -68,6 +69,7 @@ class App {
     cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.contextLost = true; this.progress('A placa de vídeo reiniciou. Restaurando…', 0.5); });
     cv.addEventListener('webglcontextrestored', () => { sessionStorage.setItem('pr-autorecover', '1'); location.reload(); });
     setTimeout(() => this.checkRecovery(), 300);
+    initPWA(this);
     if (!this.gpu.floatOK) toast('Seu navegador não suporta texturas float: alguns recursos ficam limitados.', 'err', 6000);
   }
 
@@ -317,6 +319,13 @@ class App {
     const m = L.mask;
     this.pushStruct('Adicionar máscara', () => { L.mask = null; this.tex.editMask = false; L.rev++; this.tex.changed(); }, () => { L.mask = m; L.rev++; this.tex.changed(); }, () => { if (L.mask !== m) m.dispose(); });
     this.tex.changed(); this.dirtyDoc();
+  }
+  // X (with the mouse over the layers panel) or Delete: removes the selected mask if it is in mask-edit mode, otherwise the layer/group
+  deleteSelected() {
+    const L = this.tex.active; if (!L) return;
+    if (L.mask && this.tex.editMask) { this.removeMask(L); toast('Máscara apagada (Ctrl+Z desfaz)'); }
+    else { this.deleteLayer(L); toast((L.type === 'group' ? 'Grupo' : 'Camada') + ' apagada (Ctrl+Z desfaz)'); }
+    this.ui.refreshLayers();
   }
   removeMask(L = this.tex.active) {
     if (!L?.mask) return; const m = L.mask; L.mask = null; this.tex.editMask = false; L.rev++; this.tex.changed();
@@ -885,7 +894,8 @@ class App {
         case 'j': this.setTool('particles'); break;
         case 't': this.setTool('stamp'); this.ui.setLeftTab('text'); break;
         case 'm': this.S.sym = !this.S.sym; this.ui.refreshTools(); toast(this.S.sym ? 'Simetria X ligada' : 'Simetria desligada'); break;
-        case 'x': this.swapColors(); break;
+        case 'x': if (this.layersHover) this.deleteSelected(); else this.swapColors(); break;
+        case 'delete': case 'backspace': e.preventDefault(); this.deleteSelected(); break;
         case '[': if (e.shiftKey) b.hardness = Math.max(0, b.hardness - 0.1); else b.size = Math.max(1, b.size / 1.15); this.ui.refreshBrushValues(); break;
         case ']': if (e.shiftKey) b.hardness = Math.min(1, b.hardness + 0.1); else b.size = Math.min(1200, b.size * 1.15); this.ui.refreshBrushValues(); break;
         case '{': b.hardness = Math.max(0, b.hardness - 0.1); this.ui.refreshBrushValues(); break;
