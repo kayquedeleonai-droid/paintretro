@@ -667,6 +667,8 @@ class App {
   }
 
   setParam(L, key, value, commitBefore) {
+    // material generator in "highlight only" mode composites in Screen over the base colour below
+    if (L.genType === 'pbrmat' && key === 'only' && commitBefore !== undefined) { L.blend = +value > 0.5 ? 2 : 0; this.ui.refreshLayers(); }
     L.params[key] = value; this.tex.regenerate(L);
     if (commitBefore !== undefined && commitBefore !== value) {
       this.pushStruct('Parâmetro', () => { L.params[key] = commitBefore; this.tex.regenerate(L); this.ui.refreshProps(); }, () => { L.params[key] = value; this.tex.regenerate(L); this.ui.refreshProps(); });

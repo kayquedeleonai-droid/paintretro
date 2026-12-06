@@ -307,7 +307,8 @@ export const GENERATORS = {
     name: 'Material (metal / rugosidade)', icon: 'gem', blend: 0, opacity: 1,
     desc: 'Material completo gravado na cor: cor base, metálico, rugosidade (com manchas), reflexo de ambiente HDR, brilho da luz e imperfeições. O reflexo e o brilho aparecem de verdade na textura final.',
     params: [
-      { k: 'color', t: 'color', v: '#8d949b', label: 'Cor base' },
+      { k: 'only', t: 'select', v: 0, options: ['Material completo (com cor base)', 'Só brilho e reflexo (usa a cor de baixo)'], label: 'Modo' },
+      { k: 'color', t: 'color', v: '#8d949b', label: 'Cor base (no modo só brilho: cor do reflexo)' },
       { k: 'metal', t: 'range', v: 1, min: 0, max: 1, step: 0.01, label: 'Metálico' },
       { k: 'rough', t: 'range', v: 0.35, min: 0.02, max: 1, step: 0.01, label: 'Rugosidade' },
       { k: 'rv', t: 'range', v: 0.25, min: 0, max: 1, step: 0.01, label: 'Manchas de rugosidade' },
@@ -359,6 +360,15 @@ export const GENERATORS = {
       vec3 specE = env * F * mix(1.0, 0.55, r);
       vec3 specL = p_lightC * min(D, 40.0) * nl * F * p_spec * 0.25;
       vec3 col = diff + specE + specL;
+      if (p_only > 0.5) {
+        // highlight-only: just the reflection + specular, composited in "Tela" (screen) over the colour already painted below
+        vec3 hl = specE * mix(0.55, 1.0, p_metal) + specL;
+        hl = pow(hl, vec3(1.7)) * 1.4; // keep the bright reflections, drop the flat wash so the colour below stays readable
+        hl = mix(hl, hl + vec3(0.35) * (1.0 - r), smoothstep(0.75, 0.98, E.r) * p_edge);
+        hl *= mix(1.0, AO, p_ao);
+        if (p_steps > 1.5) { float l = dot(hl, vec3(0.299,0.587,0.114)); float qq = post(l, p_steps); hl *= qq / max(l, 1e-3); }
+        return vec4(clamp(hl, 0.0, 1.0), 1.0);
+      }
       col = mix(col, col + vec3(0.35) * (1.0 - r), smoothstep(0.75, 0.98, E.r) * p_edge);
       col *= mix(1.0, AO, p_ao);
       if (p_steps > 1.5) { float l = dot(col, vec3(0.299,0.587,0.114)); float qq = post(l, p_steps); col *= qq / max(l, 1e-3); }
