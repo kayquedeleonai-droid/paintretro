@@ -159,7 +159,7 @@ export const GENERATORS = {
     desc: 'Lascas e tinta gasta nas quinas. Use máscara preta e pinte onde quiser.',
     params: [
       { k: 'color', t: 'color', v: '#b9b3a6', label: 'Cor' },
-      { k: 'width', t: 'range', v: 0.25, min: 0, max: 1, step: 0.005, label: 'Largura' },
+      { k: 'width', t: 'range', v: 0.25, min: 0, max: 2.5, step: 0.001, curve: 2.2, label: 'Largura' },
       { k: 'rough', t: 'range', v: 0.8, min: 0, max: 2, step: 0.01, label: 'Irregularidade' },
       { k: 'scale', t: 'range', v: 9, min: 1, max: 60, step: 0.1, label: 'Escala' },
       { k: 'sharp', t: 'range', v: 0.8, min: 0, max: 1, step: 0.01, label: 'Dureza' },
@@ -168,10 +168,10 @@ export const GENERATORS = {
     ],
     body: `
       float n = fbm(P*p_scale + SEED, 5);
-      float c = E.r + n*p_rough*p_width*0.6 + edgeBreak()*p_width*0.6;
+      float c = EW.r + n*p_rough*p_width*0.6 + edgeBreak()*p_width*0.6;
       float th = 1.0 - p_width;
       float band = mix(0.25, 0.012, p_sharp) * max(p_width, 0.05);
-      float m = smoothstep(th, th + band, c) * step(0.001, p_width);
+      float m = smoothstep(th, th + band, c) * step(0.0005, p_width);
       float rim = smoothstep(th - band*3.0, th, c) - m;
       vec3 col = p_color * (0.9 + 0.2*fbm01(P*p_scale*5.0 + SEED, 3));
       vec3 outl = vec3(0.08,0.07,0.06);
@@ -683,15 +683,15 @@ export const GENERATORS = {
     params: [
       { k: 'light', t: 'color', v: '#f4e7c8', label: 'Quina' },
       { k: 'dark', t: 'color', v: '#1c1612', label: 'Cavidade' },
-      { k: 'width', t: 'range', v: 0.12, min: 0, max: 1, step: 0.005, label: 'Largura quina' },
-      { k: 'cwidth', t: 'range', v: 0.2, min: 0, max: 1, step: 0.005, label: 'Largura cavidade' },
+      { k: 'width', t: 'range', v: 0.12, min: 0, max: 2.5, step: 0.001, curve: 2.2, label: 'Largura quina' },
+      { k: 'cwidth', t: 'range', v: 0.2, min: 0, max: 2.5, step: 0.001, curve: 2.2, label: 'Largura cavidade' },
       { k: 'soft', t: 'range', v: 0.5, min: 0, max: 1, step: 0.01, label: 'Suavidade' },
       { k: 'hiA', t: 'range', v: 0.8, min: 0, max: 1, step: 0.01, label: 'Força quina' },
       { k: 'loA', t: 'range', v: 0.8, min: 0, max: 1, step: 0.01, label: 'Força cavidade' },
     ],
     body: `
-      float hi = smoothstep(1.0-p_width, 1.0-p_width*(1.0-p_soft)*0.999, E.r) * step(0.001,p_width) * p_hiA;
-      float lo = smoothstep(1.0-p_cwidth, 1.0-p_cwidth*(1.0-p_soft)*0.999, E.g) * step(0.001,p_cwidth) * p_loA;
+      float hi = smoothstep(1.0-p_width, 1.0-p_width*(1.0-p_soft)*0.999, EW.r) * step(0.0005,p_width) * p_hiA;
+      float lo = smoothstep(1.0-p_cwidth, 1.0-p_cwidth*(1.0-p_soft)*0.999, EW.g) * step(0.0005,p_cwidth) * p_loA;
       float a = max(hi, lo);
       return vec4(mix(p_light, p_dark, lo/(hi+lo+1e-4)), a);`,
   },
@@ -736,7 +736,7 @@ export function generatorMaterial(type, asMask = false) {
       ${decl}
       varying vec3 vPos; varying vec3 vNrm; varying vec2 vUv;
       ${NOISE}
-      vec3 P; vec3 N; vec2 UV; float AO; vec4 E; vec3 SEED;
+      vec3 P; vec3 N; vec2 UV; float AO; vec4 E; vec4 EW; vec3 SEED;
       float edgeBreak(){
         if(p_xes < 0.5) return 0.0;
         vec3 q = P*p_xesc + SEED*0.3;
@@ -753,10 +753,11 @@ export function generatorMaterial(type, asMask = false) {
       float levels(float x, float t, float c){ x += edgeBreak()*0.45; return clamp((x-t)*c+0.5, 0.0, 1.0); }
       vec3 dirFromAngles(float az, float el){ az=radians(az); el=radians(el); return normalize(vec3(cos(el)*sin(az), sin(el), cos(el)*cos(az))); }
       float post(float x, float s){ return s > 1.5 ? floor(clamp(x,0.0,1.0)*(s-0.0001))/(s-1.0) : x; }
+      const float EDGE_K = 2.5; // edge map is baked 2.5x wider than the classic range; E keeps the classic scale, EW goes wider
       vec4 gen(){ ${g.body} }
       void main(){
         P = vPos; N = normalize(vNrm); UV = vUv;
-        AO = texture2D(uAO, vUv).r; E = texture2D(uEdge, vUv);
+        AO = texture2D(uAO, vUv).r; EW = texture2D(uEdge, vUv); EW.rg = 1.0 - (1.0 - EW.rg) * EDGE_K; E = vec4(clamp(EW.rg, 0.0, 1.0), EW.ba);
         ${all.some((p) => p.t === 'seed') ? `SEED = vec3(p_seed*1.37, p_seed*2.11, p_seed*0.73) * 3.17;` : 'SEED = vec3(0.0);'}
         vec4 c;
         if(uTile){

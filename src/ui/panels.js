@@ -481,7 +481,7 @@ export function buildUI(A) {
     if (p.t === 'select') return h('div.row', {}, h('span.lbl', {}, p.label), select(p.options.map((o, i) => [o, i]), obj[p.k] ?? p.v, (v) => set(p.k, v, obj[p.k])));
     if (p.t === 'seed') { const sl = slider({ label: p.label, icon: 'dice-5', min: 0, max: 999, step: 1, value: obj[p.k] ?? p.v, onInput: (v) => set(p.k, v), onCommit: (v, b) => set(p.k, v, b) });
       return h('div.row', {}, h('div.grow', {}, sl), ib('shuffle', 'Semente aleatória', () => { const b = obj[p.k]; const v = Math.floor(Math.random() * 999); set(p.k, v, b); sl.set(v); }, { class: 'sm' })); }
-    if (p.t === 'range') return slider({ label: p.label, min: p.min, max: p.max, step: p.step, value: obj[p.k] ?? p.v, unit: p.unit || '', onInput: (v) => set(p.k, v), onCommit: (v, b) => set(p.k, v, b) });
+    if (p.t === 'range') return slider({ label: p.label, min: p.min, max: p.max, step: p.step, curve: p.curve || 1, value: obj[p.k] ?? p.v, unit: p.unit || '', onInput: (v) => set(p.k, v), onCommit: (v, b) => set(p.k, v, b) });
     return null;
   });
 

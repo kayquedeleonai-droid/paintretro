@@ -125,8 +125,8 @@ export class Painter {
         float smartMask(){
           if(uSmart == 0) return 1.0;
           float v;
-          if(uSmart == 1) v = texture2D(uEdge, vUv).r;
-          else if(uSmart == 2) v = texture2D(uEdge, vUv).g;
+          if(uSmart == 1) v = clamp(1.0 - (1.0 - texture2D(uEdge, vUv).r) * 2.5, 0.0, 1.0);
+          else if(uSmart == 2) v = clamp(1.0 - (1.0 - texture2D(uEdge, vUv).g) * 2.5, 0.0, 1.0);
           else if(uSmart == 3) v = normalize(vNrm).y*0.5+0.5;
           else v = 1.0 - texture2D(uAO, vUv).r;
           float m = smoothstep(uSmartTh - uSmartSoft, uSmartTh + uSmartSoft + 1e-3, v);

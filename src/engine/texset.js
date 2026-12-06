@@ -210,7 +210,7 @@ export class TextureSet {
     const bakeSize = Math.min(size, 4096);
     this.nearBake = bakeSize === size ? this.near : this.baker.nearestMap(bakeSize);
     onProgress?.('Calculando bordas…', 0.05);
-    const edgeRaw = this.baker.edges(bakeSize, model.edgeGeometry, 0.14);
+    const edgeRaw = this.baker.edges(bakeSize, model.edgeGeometry, 0.14 * 2.5) /* wide map: generators remap with EDGE_K */;
     this.edgeMap = this.padded(edgeRaw, this.nearBake, bakeSize); edgeRaw.dispose();
     onProgress?.('Calculando oclusão (AO)…', 0.1);
     const aoRaw = await this.baker.ao(bakeSize, model.geometry, (p) => onProgress?.('Calculando oclusão (AO)…', 0.1 + p * 0.85), this.aoDirs || 128);
