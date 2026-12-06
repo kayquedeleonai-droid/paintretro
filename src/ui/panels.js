@@ -47,6 +47,7 @@ export function buildUI(A) {
     layoutSeg,
     h('div.grp', {}, litB, wireB, pixB, mapB, retroB),
     h('button.btn.ghost', { onclick: () => A.openForge(), tip: 'Editor de nós de shapes procedurais' }, icon('hammer'), 'Forja'),
+    (U.recB = ib('video', 'Gravar vídeo do processo (viewport)', () => A.toggleRecord())),
     h('div.spacer'), saveState, projName,
     ib('keyboard', 'Atalhos', () => showKeys()),
     h('button.btn.primary', { onclick: () => U.openExport(), tip: 'Exportar textura|Ctrl+E' }, icon('download'), 'Exportar'));
@@ -115,6 +116,11 @@ export function buildUI(A) {
         toggle('Inclinação achata o pincel', !!B.tiltRound, (v) => { B.tiltRound = v; }, 'pen-line'),
         toggle('Rotação (Art Pen) gira o pincel', !!B.twistAngle, (v) => { B.twistAngle = v; }, 'rotate-3d'),
         h('div.hint', { style: { marginTop: '6px' } }, 'Ponta de borracha da Wacom apaga automaticamente.')),
+      h('div.sec', {}, h('div.sec-h', {}, icon('sun'), 'Luz estilizada no pincel'),
+        h('div.hint', { style: { marginBottom: '8px' } }, 'Cria uma camada de luz cel-shading com máscara: o pincel só define onde ela aparece, o visual fica limpo.'),
+        h('div.chips', {}, h('button.chip', { onclick: () => A.quickLight('light') }, icon('sun'), 'Pintar luz'), h('button.chip', { onclick: () => A.quickLight('shadow') }, icon('moon'), 'Pintar sombra')),
+        h('div', { style: { height: '8px' } }),
+        toggle('Pixel perfeito (sem anti-alias, encaixa nos texels no 2D)', !!B.pixel, (v) => { B.pixel = v; A.brushChanged(); }, 'grid-2x2')),
       h('div.sec', {}, h('div.sec-h', {}, icon('wand-sparkles'), 'Pincel inteligente'),
         h('div.field', {}, h('label', {}, 'Pintar só em'), seg([['Tudo', 0], ['Quinas', 1], ['Cavid.', 2], ['Topo', 3], ['Sombra', 4]], B.smart || 0, (v) => { B.smart = v; A.brushChanged(); })),
         mk('smartTh', { label: 'Limite', min: 0, max: 1, step: 0.01, fmt: (v) => Math.round(v * 100) + '%' }),
@@ -238,7 +244,7 @@ export function buildUI(A) {
     h('div.big', {}, icon('paintbrush')),
     h('h2', {}, 'Pinte a textura final, direto no modelo'),
     h('p', {}, 'Sem bake de PBR: o que você vê é o que vai pro jogo. Importe um modelo com UV e comece a pintar com pressão da caneta, camadas e geradores.'),
-    h('div.acts', {}, h('button.btn.primary', { onclick: () => A.openModelDialog() }, icon('folder-open'), 'Abrir modelo'), h('button.btn', { onclick: () => A.loadDemo() }, icon('box'), 'Testar com demo'), h('button.btn.ghost', { onclick: () => A.openProjectDialog() }, icon('file-box'), 'Abrir projeto')),
+    h('div.acts', {}, h('button.btn.primary', { onclick: () => A.openModelDialog() }, icon('folder-open'), 'Abrir modelo'), h('button.btn', { onclick: () => A.loadDemo() }, icon('box'), 'Testar com demo'), h('button.btn', { onclick: () => A.newTileable(1024) }, icon('grid-2x2'), 'Textura tileável'), h('button.btn.ghost', { onclick: () => A.openProjectDialog() }, icon('file-box'), 'Abrir projeto')),
     h('div.fmts', {}, ['OBJ', 'FBX', 'GLB', 'MD2', 'MD3', '.paintretro'].map((f) => h('span', {}, f)))));
   const labels = { l3: h('div.vlabel', {}, icon('box'), '3D'), l2: h('div.vlabel', {}, icon('square-dashed-mouse-pointer'), 'UV / Textura') };
   const divider = h('div.divider');
@@ -248,6 +254,9 @@ export function buildUI(A) {
     h('div.sep'),
     ib('eye', 'Mostrar todas as peças|Alt+H', () => A.model && A.showAll()),
     ib('focus', 'Isolar selecionadas|Shift+H', () => A.model && A.isolateSelected()),
+    h('div.sep'),
+    ib('git-compare', 'Antes/depois: marca o estado atual como "antes"', () => A.markBefore()),
+    ib('images', 'Imagens de referência flutuantes', () => U.addReference()),
     h('div.sep'),
     ib('layout-panel-left', 'Mostrar/esconder painéis|Tab', () => { app.classList.toggle('zen'); A.viewport.resize(); }));
   const toolOpts = h('div.toolopts');
@@ -286,6 +295,28 @@ export function buildUI(A) {
     else if (t === 'brush' || t === 'eraser') add(seg([['Tela', 'screen', 'monitor', 'Projeção da tela'], ['Superfície', 'surface', 'layers-3', 'Segue a face']], B.projection || 'screen', (v) => { B.projection = v; A.brushChanged(); U.refreshBrush(); }),
       seg([['Tudo', 0], ['Quinas', 1], ['Cavid.', 2], ['Topo', 3]], B.smart || 0, (v) => { B.smart = v; A.brushChanged(); U.refreshBrush(); }));
     toolOpts.style.display = toolOpts.childNodes.length && A.model ? 'flex' : 'none';
+  };
+  // compare handle
+  const cmp = h('div.cmp', {}, h('div.cmp-bar'), h('div.cmp-knob', {}, icon('arrow-left-right')), h('button.cmp-x', { onclick: () => A.setCompare(null), tip: 'Fechar comparação' }, icon('x')), h('span.cmp-l', {}, 'ANTES'), h('span.cmp-r', {}, 'DEPOIS'));
+  viewEl.append(cmp);
+  cmp.querySelector('.cmp-knob').addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); const k = e.currentTarget; k.setPointerCapture(e.pointerId);
+    const mv = (ev) => { const r = viewEl.getBoundingClientRect(); const r3 = A.viewport.r3d; A.setCompare(Math.max(0, Math.min(1, (ev.clientX - r.left - r3.x) / r3.w))); };
+    const up = () => { k.removeEventListener('pointermove', mv); k.removeEventListener('pointerup', up); };
+    k.addEventListener('pointermove', mv); k.addEventListener('pointerup', up);
+  });
+  U.refreshCompare = () => { const f = A.compareF; cmp.style.display = f == null ? 'none' : 'block'; if (f != null) cmp.style.left = (A.viewport.r3d.x + A.viewport.r3d.w * f) + 'px'; };
+  // reference images
+  U.addReference = async () => {
+    const files = await pickFile('image/*', true); if (!files) return;
+    files.forEach((f, i) => {
+      const url = URL.createObjectURL(f); const img = h('img', { src: url, draggable: 'false' });
+      const op = h('input', { type: 'range', min: 0.2, max: 1, step: 0.05, value: 1 }); op.addEventListener('input', () => { img.style.opacity = op.value; });
+      const w = h('div.refwin', { style: { left: (20 + i * 30) + 'px', top: (60 + i * 30) + 'px' } }, h('div.refhead', {}, icon('image'), h('span', {}, f.name), op, h('button.ib.sm', { onclick: () => { w.remove(); URL.revokeObjectURL(url); } }, icon('x'))), img);
+      const head = w.querySelector('.refhead');
+      head.addEventListener('pointerdown', (e) => { if (e.target.tagName === 'INPUT' || e.target.closest('button')) return; head.setPointerCapture(e.pointerId); const sx = e.clientX - w.offsetLeft, sy = e.clientY - w.offsetTop; const mv = (ev) => { w.style.left = ev.clientX - sx + 'px'; w.style.top = ev.clientY - sy + 'px'; }; const up = () => { head.removeEventListener('pointermove', mv); head.removeEventListener('pointerup', up); }; head.addEventListener('pointermove', mv); head.addEventListener('pointerup', up); });
+      viewEl.append(w);
+    });
   };
   U.viewEl = viewEl; U.cursor = cursor; U.cursorIn = cursorIn; U.drop = drop;
   U.progress = (t, p) => {
@@ -490,6 +521,7 @@ export function buildUI(A) {
     layoutSeg.querySelectorAll('.ib').forEach((b) => b.classList.toggle('on', b.dataset.l === vp.layout));
     litB.classList.toggle('on', !!vp.mode.lit); litB.dataset.tip = ['Visualização: sem luz (clique: luz)', 'Visualização: com luz (clique: modo AC)', 'Visualização: modo AC (clique: sem luz)'][vp.mode.lit ? (vp.mode.lit === 2 ? 2 : 1) : 0] + '|L'; wireB.classList.toggle('on', vp.mode.wire); pixB.classList.toggle('on', !!A.tex.nearestView);
     mapB.classList.toggle('on', vp.mode.mapView !== 0); retroB.classList.toggle('on', A.tex.retro.enabled);
+    U.recB?.classList.toggle('on', !!A.rec); if (U.recB) U.recB.style.color = A.rec ? '#ff5d5d' : '';
     labels.l3.style.display = vp.layout === '2d' ? 'none' : 'flex'; labels.l3.style.left = '12px';
     labels.l2.style.display = vp.layout === '3d' ? 'none' : 'flex'; labels.l2.style.left = vp.layout === 'split' ? (vp.r2d.x + 12) + 'px' : '12px';
     divider.style.display = vp.layout === 'split' ? 'block' : 'none'; if (vp.r2d) divider.style.left = (vp.r2d.x - 1) + 'px';
@@ -527,7 +559,7 @@ export function buildUI(A) {
         h('div.field', {}, h('label', {}, 'Redução de tamanho'), seg([['Pixel (nearest)', 0], ['Suave (média)', 1]], o.down, (v) => { o.down = v; })),
         toggle('Aplicar Estilo do jogo + retrô (noise, cor, posterizar, dither, paleta)', o.retro, (v) => { o.retro = v; }, 'gamepad-2'),
         h('div.hint', { style: { marginTop: '10px' } }, 'As bordas das ilhas de UV recebem preenchimento automático (padding), sem costura no jogo.')),
-      actions: [{ label: 'Cancelar' }, { label: 'Exportar', icon: 'download', primary: true, run: () => { o.name = nameIn.value.trim() || 'textura'; A.exportTexture(o); } }],
+      actions: [{ label: 'Vários projetos…', icon: 'files', run: () => A.batchExport() }, { label: 'Cancelar' }, { label: 'Exportar', icon: 'download', primary: true, run: () => { o.name = nameIn.value.trim() || 'textura'; A.exportTexture(o); } }],
     });
   };
 

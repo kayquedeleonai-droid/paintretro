@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { zip, unzip, deflate, inflate, strToU8, strFromU8 } from 'three/examples/jsm/libs/fflate.module.js';
-import { loadModelBuffer, makeDemoModel } from './model.js';
+import { loadModelBuffer, makeDemoModel, makeTilePlane } from './model.js';
 import { envFromFile } from './env.js';
 import { kvGet, kvSet, kvDelPrefix, addVersion, getVersion } from './storage.js';
 
@@ -30,7 +30,7 @@ export function collectMeta(app) {
   return {
     app: 'PaintRetro', version: FORMAT_VERSION, uid: app.S.uid, name: app.S.name, size: t.size, precision: t.precision,
     savedAt: Date.now(),
-    model: app.source ? { name: app.source.name, ext: app.source.ext, file: 'model.' + app.source.ext, zUp: !!app.source.zUp } : { demo: true },
+    model: app.model?.tile ? { demo: true, tile: true } : app.source ? { name: app.source.name, ext: app.source.ext, file: 'model.' + app.source.ext, zUp: !!app.source.zUp } : { demo: true },
     activeId: t.activeId, retro: { ...t.retro }, brush: { ...app.S.brush }, color: app.S.color, color2: app.S.color2,
     parts: app.model.parts.map((p) => [p.visible ? 1 : 0, p.selected ? 1 : 0]),
     camera: { dist: app.viewport.orbit.dist, theta: app.viewport.orbit.theta, phi: app.viewport.orbit.phi, target: app.viewport.orbit.target.toArray() },
@@ -77,7 +77,7 @@ export async function loadProjectBlob(app, blob) {
 export async function applyProject(app, meta, getLayerBytes, modelBuf, getRaw) {
   if (meta.version > FORMAT_VERSION) throw new Error('projeto feito numa versão mais nova do PaintRetro');
   let model;
-  if (meta.model.demo) { model = makeDemoModel(); app.source = null; }
+  if (meta.model.demo) { model = meta.model.tile ? makeTilePlane() : makeDemoModel(); app.source = null; }
   else { model = await loadModelBuffer(modelBuf, meta.model.ext, meta.model.name, { zUp: meta.model.zUp }); app.source = { buf: modelBuf, ext: meta.model.ext, name: meta.model.name, zUp: meta.model.zUp }; }
   meta.parts?.forEach((p, i) => { if (model.parts[i]) { model.parts[i].visible = !!p[0]; model.parts[i].selected = !!p[1]; } });
   app.S.name = meta.name || 'Projeto';

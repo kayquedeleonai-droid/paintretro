@@ -325,3 +325,18 @@ input, select { font: inherit; color: inherit; }
 .fg-prevwrap { border-radius: 10px; overflow: hidden; border: 1px solid var(--line2); margin-bottom: 8px; }
 .fg-prev { width: 100%; display: block; image-rendering: auto; }
 .fg-params .sl { margin-bottom: 5px; }
+
+.cmp { position: absolute; top: 0; bottom: 0; width: 0; display: none; z-index: 5; }
+.cmp-bar { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: var(--acc); box-shadow: 0 0 10px rgba(94,230,217,.6); pointer-events: none; }
+.cmp-knob { position: absolute; top: 50%; left: -16px; width: 32px; height: 32px; margin-top: -16px; border-radius: 50%; background: var(--acc); color: #032024; display: grid; place-items: center; cursor: ew-resize; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+.cmp-knob svg { width: 16px; height: 16px; }
+.cmp-x { position: absolute; top: 10px; left: 8px; width: 24px; height: 24px; border-radius: 6px; border: 0; background: rgba(0,0,0,.6); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.cmp-x svg { width: 14px; height: 14px; }
+.cmp-l, .cmp-r { position: absolute; top: 14px; font-size: 10px; font-weight: 700; letter-spacing: .08em; color: var(--tx1); background: rgba(0,0,0,.55); padding: 3px 7px; border-radius: 5px; pointer-events: none; }
+.cmp-l { right: 12px; } .cmp-r { left: 40px; }
+.refwin { position: absolute; z-index: 6; width: 280px; min-width: 140px; min-height: 80px; resize: both; overflow: hidden; background: var(--bg2); border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 14px 40px rgba(0,0,0,.5); display: flex; flex-direction: column; }
+.refwin img { flex: 1; min-height: 0; width: 100%; object-fit: contain; display: block; background: #0b0c0e; user-select: none; }
+.refhead { display: flex; align-items: center; gap: 6px; padding: 5px 6px 5px 9px; cursor: move; font-size: 11px; color: var(--tx2); border-bottom: 1px solid var(--line); }
+.refhead span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.refhead svg { width: 13px; height: 13px; }
+.refhead input { width: 60px; accent-color: var(--acc); }

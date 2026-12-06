@@ -291,3 +291,9 @@ export function parseMD3(buf) {
   }
   return root;
 }
+
+// Flat square for seamless (tileable) textures: XY plane, UV 0..1.
+export function makeTilePlane() {
+  const root = new THREE.Group(); const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2, 1, 1)); m.name = 'Textura'; root.add(m);
+  const model = buildModel(root, { name: 'Textura tileável' }); model.tile = true; return model;
+}

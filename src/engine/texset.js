@@ -11,11 +11,12 @@ export function bumpLayerId(n) { if (n >= LAYER_ID) LAYER_ID = n + 1; }
 export const STROKE = {
   glsl: `
   uniform sampler2D uStroke; uniform sampler2D uSCol; uniform bool uUseCol; uniform bool uTint; uniform vec3 uSColor; uniform int uSMode; uniform float uSMaskV;
-  uniform sampler2D uCloneSrc; uniform ivec2 uCloneOff; uniform sampler2D uLayerSrc; uniform int uBlurR; uniform sampler2D uSNear;
+  uniform sampler2D uCloneSrc; uniform ivec2 uCloneOff; uniform sampler2D uLayerSrc; uniform int uBlurR; uniform sampler2D uSNear; uniform bool uSHard;
   vec4 sFetchPad(sampler2D t, ivec2 q){ ivec2 ts = textureSize(t,0); q = clamp(q, ivec2(0), ts-1); vec4 nm = texelFetch(uSNear, q, 0); if(nm.b>0.5) q += ivec2(floor(nm.rg*255.0+0.5)) - 128; return texelFetch(t, q, 0); }
   vec4 overS(vec4 L, vec3 col, float c){ float a = c + L.a*(1.0-c); L.rgb = a>0.0 ? (col*c + L.rgb*L.a*(1.0-c))/a : col; L.a = a; return L; }
   void applyStroke(inout vec4 L, inout float m, ivec2 p){
     vec4 s = texelFetch(uStroke, p, 0); float c = clamp(min(s.r, s.a), 0.0, 1.0);
+    if(uSHard) c = step(0.25, c);
     if(c <= 0.0) return;
     if(uSMode==0){ vec3 col = uSColor; if(uUseCol){ vec4 t = texelFetch(uSCol, p, 0); if(t.a > 0.001) col = t.rgb/t.a * (uTint ? uSColor : vec3(1.0)); } L = overS(L, col, c); }
     else if(uSMode==1){ L.a *= (1.0-c); }
@@ -31,7 +32,7 @@ export const STROKE = {
   }`,
   uniforms: () => ({
     uStroke: { value: null }, uSCol: { value: null }, uUseCol: { value: false }, uTint: { value: false }, uSColor: { value: new THREE.Vector3() },
-    uSMode: { value: 0 }, uSMaskV: { value: 1 }, uCloneSrc: { value: null }, uCloneOff: { value: [0, 0] }, uLayerSrc: { value: null }, uBlurR: { value: 3 }, uSNear: { value: null },
+    uSMode: { value: 0 }, uSMaskV: { value: 1 }, uCloneSrc: { value: null }, uCloneOff: { value: [0, 0] }, uLayerSrc: { value: null }, uBlurR: { value: 3 }, uSNear: { value: null }, uSHard: { value: false },
   }),
 };
 
@@ -296,7 +297,7 @@ export class TextureSet {
     if (L.type !== 'gen') { this.dirty = true; return; }
     const mat = generatorMaterial(L.genType);
     applyParams(mat, L.genType, L.params, L);
-    mat.uniforms.uAO.value = this.aoMap.texture; mat.uniforms.uEdge.value = this.edgeMap.texture;
+    mat.uniforms.uAO.value = this.aoMap.texture; mat.uniforms.uEdge.value = this.edgeMap.texture; mat.uniforms.uTile.value = !!this.model?.tile;
     this.gpu.runUV(mat, L.content, true, [0, 0, 0, 0]);
     L.rev++; this.dirty = true;
   }
@@ -319,7 +320,7 @@ export class TextureSet {
     const info = this.strokeTargetInfo(); if (!info || info.target === 'needmask') return null;
     const s = this.stroke; const L = info.L;
     s.live = true; s.layerId = L.id; s.target = info.target;
-    s.color.copy(color); s.useCol = !!opts.useCol; s.tint = !!opts.tint; s.blurR = opts.blurR || 4; s.cloneOff = opts.cloneOff || [0, 0];
+    s.color.copy(color); s.hard = !!opts.hard; s.useCol = !!opts.useCol; s.tint = !!opts.tint; s.blurR = opts.blurR || 4; s.cloneOff = opts.cloneOff || [0, 0];
     s.layerSrc = null;
     if (info.target === 'mask') {
       if (opts.mode === 'blur') { s.mode = 5; s.layerSrc = L.mask.texture; }
@@ -340,7 +341,7 @@ export class TextureSet {
     u.uStroke.value = this.strokeRT.texture; u.uSCol.value = this.strokeColRT.texture; u.uUseCol.value = !!s.useCol; u.uTint.value = !!s.tint;
     u.uSColor.value.copy(s.color); u.uSMode.value = s.mode; u.uSMaskV.value = s.maskValue ?? 1;
     u.uCloneSrc.value = this.cloneRT?.texture || null; u.uCloneOff.value = s.cloneOff || [0, 0];
-    u.uLayerSrc.value = s.layerSrc || null; u.uBlurR.value = s.blurR || 4; u.uSNear.value = this.near.texture;
+    u.uLayerSrc.value = s.layerSrc || null; u.uBlurR.value = s.blurR || 4; u.uSNear.value = this.near.texture; u.uSHard.value = !!s.hard;
   }
 
   // Bakes the stroke buffer into the layer. Returns the previous RT for undo.

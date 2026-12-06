@@ -43,7 +43,7 @@ export class Viewport {
       fragmentShader: `
         ${PARTS_FN}
         uniform sampler2D uMap; uniform sampler2D uAO; uniform sampler2D uEdge; uniform int uView; uniform int uLit; uniform bool uWire;
-        uniform vec3 uLight; uniform vec3 uCam; uniform float uHover; uniform bool uShowSel;
+        uniform vec3 uLight; uniform vec3 uCam; uniform float uHover; uniform bool uShowSel; uniform sampler2D uCompare; uniform float uSplit;
         varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vPart; varying vec3 vBary;
         void main(){
           vec4 st = partState(vPart);
@@ -51,7 +51,7 @@ export class Viewport {
           vec3 c;
           if(uView==1) c = vec3(texture2D(uAO, vUv).r);
           else if(uView==2){ vec4 e = texture2D(uEdge, vUv); c = vec3(0.5) + vec3(e.r*0.5, e.r*0.4 - e.g*0.3, -e.g*0.5); }
-          else c = texture2D(uMap, vUv).rgb;
+          else c = (uSplit >= 0.0 && gl_FragCoord.x < uSplit) ? texture2D(uCompare, vUv).rgb : texture2D(uMap, vUv).rgb;
           vec3 n = normalize(vN); if(!gl_FrontFacing) n = -n;
           if(uLit == 2){ float d = max(dot(n, uLight), 0.0); c *= 0.62 + 0.45*d; }
           else if(uLit == 1){
@@ -71,7 +71,7 @@ export class Viewport {
       uniforms: {
         uParts: { value: null }, uMap: { value: null }, uAO: { value: null }, uEdge: { value: null }, uView: { value: 0 },
         uLit: { value: 0 }, uWire: { value: false }, uLight: { value: new THREE.Vector3(0.5, 0.8, 0.4).normalize() },
-        uCam: { value: new THREE.Vector3() }, uHover: { value: -1 }, uShowSel: { value: true },
+        uCam: { value: new THREE.Vector3() }, uHover: { value: -1 }, uShowSel: { value: true }, uCompare: { value: null }, uSplit: { value: -1 },
       },
       side: THREE.DoubleSide,
     });
@@ -93,6 +93,8 @@ export class Viewport {
     const frame = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1, 1)), new THREE.LineBasicMaterial({ color: 0x3a3f4a }));
     frame.position.set(0.5, 0.5, 0.001); this.scene2D.add(frame);
     this.uvLines = null;
+    this.tileCopies = [];
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { if (!i && !j) continue; const c = new THREE.Mesh(checker.geometry, checker.material); c.position.set(0.5 + i, 0.5 + j, -0.001); c.visible = false; this.scene2D.add(c); this.tileCopies.push(c); }
 
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(container);
     this.resize();
@@ -262,7 +264,8 @@ export class Viewport {
       r.setClearColor(0x0a0b0d, 1); r.clear(); r.setClearColor(0x0d0e11, 1);
       const hw = a.w / 2 / v.zoom, hh = a.h / 2 / v.zoom;
       this.cam2D.left = v.cx - hw; this.cam2D.right = v.cx + hw; this.cam2D.top = v.cy + hh; this.cam2D.bottom = v.cy - hh; this.cam2D.updateProjectionMatrix();
-      if (this.uvLines) this.uvLines.visible = this.showUVLines !== false;
+      if (this.uvLines) this.uvLines.visible = this.showUVLines !== false && !this.model?.tile;
+      for (const c of this.tileCopies) c.visible = !!this.model?.tile;
       r.render(this.scene2D, this.cam2D);
     }
     r.setScissorTest(false); r.autoClear = true;

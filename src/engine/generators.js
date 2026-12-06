@@ -485,12 +485,12 @@ export function generatorMaterial(type) {
   const g = GENERATORS[type];
   const all = [...g.params, ...(g.extra || [])];
   const decl = all.map((p) => p.t === 'points' ? `uniform vec4 p_${p.k}[16]; uniform float p_${p.k}N;` : `uniform ${p.t === 'color' ? 'vec3' : p.t === 'env' ? 'sampler2D' : 'float'} p_${p.k};`).join('\n');
-  const uniforms = { uAO: { value: null }, uEdge: { value: null } };
+  const uniforms = { uAO: { value: null }, uEdge: { value: null }, uTile: { value: false } };
   for (const p of all) { if (p.t === 'points') { uniforms['p_' + p.k] = { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }; uniforms['p_' + p.k + 'N'] = { value: 0 }; } else uniforms['p_' + p.k] = { value: p.t === 'color' ? new THREE.Vector3() : p.t === 'env' ? null : 0 }; }
   const mat = new THREE.ShaderMaterial({
     vertexShader: UV_VERT,
     fragmentShader: `
-      uniform sampler2D uAO; uniform sampler2D uEdge;
+      uniform sampler2D uAO; uniform sampler2D uEdge; uniform bool uTile;
       ${decl}
       varying vec3 vPos; varying vec3 vNrm; varying vec2 vUv;
       ${NOISE}
@@ -503,7 +503,12 @@ export function generatorMaterial(type) {
         P = vPos; N = normalize(vNrm); UV = vUv;
         AO = texture2D(uAO, vUv).r; E = texture2D(uEdge, vUv);
         ${all.some((p) => p.t === 'seed') ? `SEED = vec3(p_seed*1.37, p_seed*2.11, p_seed*0.73) * 3.17;` : 'SEED = vec3(0.0);'}
-        vec4 c = gen();
+        vec4 c;
+        if(uTile){
+          vec3 P0 = vPos; float u = vUv.x, v = vUv.y;
+          P = P0; vec4 a = gen(); P = P0 - vec3(2.0,0.0,0.0); vec4 b = gen(); P = P0 - vec3(0.0,2.0,0.0); vec4 cc = gen(); P = P0 - vec3(2.0,2.0,0.0); vec4 d = gen();
+          c = a*(1.0-u)*(1.0-v) + b*u*(1.0-v) + cc*(1.0-u)*v + d*u*v;
+        } else c = gen();
         gl_FragColor = vec4(clamp(c.rgb, 0.0, 1.0), clamp(c.a, 0.0, 1.0));
       }`,
     uniforms, side: THREE.DoubleSide, depthTest: false, depthWrite: false,

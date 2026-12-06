@@ -3,29 +3,35 @@
 Painel de pintura 3D no navegador para texturas **handpaint / retrô**, no estilo AssaultCube.
 Em vez de pintar PBR e fazer bake, você pinta direto a **textura final**: o que aparece na tela é o que vai pro jogo.
 
-## O que já faz (v0.1)
+## O que faz
 
-- **Importa** OBJ, FBX, GLB/GLTF (com UV). Arraste o arquivo pra janela.
-- **Pinta direto no 3D** (projeção da tela, atravessa costuras de UV sem emenda) e também na **vista UV 2D**.
-- **Pressão da caneta (Wacom)**: tamanho, fluxo e opacidade, tamanho mínimo, curva de pressão. A ponta de borracha apaga.
-- **15 pincéis**: redondo, chato handpaint, folha, cerdas, giz, pincel seco, pixel, respingo, grunge, lascas, arranhão etc.
-  Variação de ângulo, tamanho, fluxo, espalhar, grão, estabilizador e alpha personalizado (PNG).
-- **Camadas** com 14 modos de mesclagem, opacidade, máscaras (pintáveis), duplicar, reordenar, importar imagem.
-- **Geradores** (como no Painter, mas a saída é cor): Luz pintada, Metal estilizado, Desgaste de borda,
-  Quinas e cavidades, Sujeira, Ferrugem, Poeira, Arranhões, Grunge, Variação pintada, AO, Gradiente, Cor sólida.
-  Usam AO e mapa de quinas calculados automaticamente e ruído 3D (sem costura).
-- **Peças**: detecta partes conectadas da malha. Selecionar, isolar, esconder e limitar a pintura às peças selecionadas.
-- **Simetria X**, balde por peça, conta-gotas, linha reta (Shift+clique).
-- **Saída retrô**: resolução final (128 → 4K), redução pixel/suave, posterizar, dithering Bayer e paleta limitada,
-  tudo com prévia ao vivo no modelo. Padding automático nas ilhas de UV.
-- **Exporta** PNG/JPG até 4096×4096. **Salva o projeto** (`.paintretro`) com modelo, camadas e máscaras.
-- Desfazer/refazer.
+**Pintura**
+- Importa OBJ, FBX, GLB/GLTF, **MD2 e MD3** (AssaultCube/Quake, opção Z para cima). Arraste o arquivo pra janela.
+- Pinta direto no 3D e na vista UV 2D. Projeção **Tela** ou **Superfície** (o pincel deita na face e segue a angulação). Tamanho fixo no modelo opcional.
+- **Wacom**: pressão (tamanho/fluxo/opacidade) com editor de curva, inclinação e rotação (Art Pen), ponta de borracha.
+- 20+ pincéis em 1024px, pincéis de imagem com cor própria (tiro, rebite, parafuso, solda, rachadura, sangue, queimado) e alpha personalizado.
+- **Pincel inteligente** (só quinas, cavidades, topo ou sombra), variação de cor por traço, pixel perfeito.
+- Ferramentas: pincel, borracha, carimbo/decal **DragRect** (arrasta = tamanho + rotação), **texto projetado** com defeitos, clonar, desfocar, gradiente, balde (peça, ilha UV, face, material, seleção), **partículas com gravidade** (escorrido, chuva, respingo, poeira), conta-gotas, seleção/isolamento de peças, simetria.
+
+**Camadas**
+- Camadas de pintura, geradores, **ajustes** (matiz/sat, níveis, brilho/contraste, mapa de gradiente, tingir, posterizar, desfoque, nitidez, inverter), **pastas**, máscaras pintáveis, 14 modos de mesclagem, 16 bits opcional.
+- **Geradores** (saída é cor): luz estilizada (cel-shading), reflexo HDR, metal estilizado, queimado/fogo com focos, tinta descascando, camuflagem, madeira, tecido, musgo, neve, desgaste de borda, quinas e cavidades, sujeira, ferrugem, poeira, arranhões, grunge, variação pintada, AO, gradiente.
+- **Smart materials** prontos e salvos pelo usuário (.json).
+- **Forja**: editor de nós de shapes procedurais (SDF) → relevo, cor e normal → carimbo ou pincel com relevo iluminado.
+
+**Saída e projeto**
+- **Estilo do jogo**: noise padrão, nitidez, cor, posterizar, dither, paleta, preset .json para padronizar todos os assets.
+- Exporta PNG/JPG até 4K com padding; exportação em lote de vários projetos.
+- **Salvamento**: automático no navegador (incremental), recuperação após travar, Ctrl+S no mesmo arquivo, 10 versões por projeto, proteção contra reset da placa de vídeo.
+- Textura **tileável** (pincel e geradores sem emenda), comparação antes/depois, referências flutuantes, gravação em vídeo do processo, modo de visualização AC.
 
 ## Atalhos principais
 
 | Ação | Atalho |
 | --- | --- |
 | Pincel / Borracha / Balde / Conta-gotas / Peças | B / E / G / I / Q |
+| Carimbo / Clonar / Desfocar / Gradiente / Partículas / Texto | K / S / R / D / J / T |
+| Forja | F2 |
 | Tamanho / Dureza | `[` `]` / Shift+`[` `]` (ou Ctrl+arrastar) |
 | Girar câmera | Alt+arrastar, botão direito ou Espaço+arrastar |
 | Mover / Zoom | Botão do meio / Roda |

@@ -18,7 +18,7 @@ export class Painter {
     const uniforms = {
         uParts: { value: null }, uMode: { value: 0 }, uVP: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() },
         uVPSize: { value: new THREE.Vector2() }, uDepth: { value: null }, uNear: { value: 0.1 }, uFar: { value: 100 }, uOrtho: { value: false },
-        uAngleFade: { value: 0.15 }, uView2D: { value: new THREE.Vector4() }, uSym: { value: false }, uRestrict: { value: false }, uSurface: { value: false },
+        uAngleFade: { value: 0.15 }, uView2D: { value: new THREE.Vector4() }, uSym: { value: false }, uTile: { value: false }, uRestrict: { value: false }, uSurface: { value: false },
         uCount: { value: 0 }, uDabA: { value: arr() }, uDabB: { value: arr() }, uDabW: { value: arr() }, uDabN: { value: arr() }, uDabT: { value: arr() },
         uBrush: { value: this.brushTex }, uRound: { value: true }, uHard: { value: 0.8 }, uGrain: { value: 0 }, uGrainScale: { value: 20 },
         uSmart: { value: 0 }, uSmartTh: { value: 0.5 }, uSmartSoft: { value: 0.1 }, uSmartInv: { value: false }, uAO: { value: null }, uEdge: { value: null },
@@ -33,7 +33,7 @@ export class Painter {
         ${NOISE}
         uniform int uMode; uniform mat4 uVP; uniform vec3 uCam; uniform vec2 uVPSize; uniform sampler2D uDepth;
         uniform float uNear; uniform float uFar; uniform float uAngleFade; uniform bool uOrtho;
-        uniform vec4 uView2D; uniform bool uSym; uniform bool uRestrict; uniform bool uSurface;
+        uniform vec4 uView2D; uniform bool uSym; uniform bool uRestrict; uniform bool uSurface; uniform bool uTile;
         uniform int uCount; uniform vec4 uDabA[${MAX_DABS}]; uniform vec4 uDabB[${MAX_DABS}];
         uniform vec4 uDabW[${MAX_DABS}]; uniform vec4 uDabN[${MAX_DABS}]; uniform vec4 uDabT[${MAX_DABS}];
         uniform sampler2D uBrush; uniform bool uRound; uniform float uHard; uniform float uGrain; uniform float uGrainScale;
@@ -149,6 +149,7 @@ export class Painter {
           } else {
             vec2 sp = uView2D.xy + vUv*uView2D.z;
             res = accumScreen(sp, 1.0);
+            if(uTile){ for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ if(i==0&&j==0) continue; res = max(res, accumScreen(sp + vec2(float(i),float(j))*uView2D.z, 1.0)); } }
             if(uSym){ res = max(res, accumScreen(uView2D.xy + vec2(1.0-vUv.x, vUv.y)*uView2D.z, 1.0)); }
           }
           float sm = smartMask();
@@ -251,7 +252,10 @@ export class Painter {
     if (b.tiltRound && pt.alt != null) round *= 0.25 + 0.75 * Math.sin(pt.alt);
     const flow = Math.max(0, (b.flow ?? 1) * (b.pressureFlow ? Math.max(0.05, pt.p) : 1) * (1 - (b.flowJitter || 0) * r()));
     const cap = (b.opacity ?? 1) * (b.pressureOpacity ? Math.max(0.05, pt.p) : 1);
-    if (b.pixel) { x = Math.round(x); y = Math.round(y); }
+    if (b.pixel) {
+      if (this.ctx?.mode === '2d' && this.ctx.texel) { const t = this.ctx.texel; const v = this.ctx.view2D; x = v.ox + (Math.floor((x - v.ox) / t) + 0.5) * t; y = v.oy + (Math.floor((y - v.oy) / t) + 0.5) * t; }
+      else { x = Math.round(x); y = Math.round(y); }
+    }
     const d = { x, y, rad, ang, flow, cap, round };
     if (this.worldMode && !this.toWorld(d, b.worldSize)) return;
     this.queue.push(d);
@@ -310,7 +314,7 @@ export class Painter {
     } else {
       u.uView2D.value.set(c.view2D.ox, c.view2D.oy, c.view2D.scale, 0);
     }
-    u.uSym.value = !!c.sym; u.uRestrict.value = !!c.restrict;
+    u.uSym.value = !!c.sym; u.uRestrict.value = !!c.restrict; u.uTile.value = !!c.tile;
     u.uRound.value = b.alpha === 'round'; u.uHard.value = b.hardness ?? 0.8;
     u.uGrain.value = b.grain || 0; u.uGrainScale.value = b.grainScale || 20;
     u.uAngleFade.value = b.angleFade ?? 0.15;

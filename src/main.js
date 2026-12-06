@@ -8,7 +8,7 @@ import { TextureSet } from './engine/texset.js';
 import { Painter } from './engine/painter.js';
 import { History, pixelEntry } from './engine/history.js';
 import { Viewport } from './engine/viewport.js';
-import { loadModelBuffer, makeDemoModel, MODEL_EXTS } from './engine/model.js';
+import { loadModelBuffer, makeDemoModel, makeTilePlane, MODEL_EXTS } from './engine/model.js';
 import { BRUSH_PRESETS, registerStamp, registerForgeStamp } from './engine/brushes.js';
 import { Forge } from './forge/editor.js';
 import { GENERATORS } from './engine/generators.js';
@@ -105,6 +105,63 @@ class App {
     this.S.uid = newUid(); this.fileHandle = null;
     this.source = null;
     await this.setupProject(makeDemoModel(), 2048, true);
+  }
+
+  async newTileable(size = 1024) {
+    this.S.name = 'Textura tileável'; this.S.uid = newUid(); this.fileHandle = null; this.source = null;
+    await this.setupProject(makeTilePlane(), size, true);
+    this.setLayout('2d');
+    toast('Textura tileável: pinte na vista 2D, o pincel dá a volta nas bordas. Geradores também ficam sem emenda.', 'ok', 6000);
+  }
+
+  // ---------------- extras ----------------
+  quickLight(kind) {
+    if (!this.model) return;
+    const params = kind === 'light' ? { shadow: '#86817c' } : { light: '#86817c' };
+    this.addLayer('gen', 'light', { name: kind === 'light' ? 'Pincel de luz' : 'Pincel de sombra', mask: 'black', params, opacity: 1 });
+    this.tex.editMask = true; this.applyPreset('round-soft'); this.setTool('brush'); this.ui.refreshLayers();
+    toast(kind === 'light' ? 'Pinte onde a luz estilizada deve aparecer.' : 'Pinte onde a sombra estilizada deve aparecer.');
+  }
+  toggleRecord() {
+    if (this.rec) { this.rec.stop(); return; }
+    const stream = this.viewport.renderer.domElement.captureStream(30);
+    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8e6 }); const chunks = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    rec.onstop = () => { download(new Blob(chunks, { type: 'video/webm' }), `${this.S.name}-processo.webm`); this.rec = null; this.ui.refreshView(); toast('Vídeo do processo salvo', 'ok'); };
+    rec.start(1000); this.rec = rec; this.ui.refreshView(); toast('Gravando o viewport… clique de novo para parar.');
+    const keep = () => { if (!this.rec) return; this.viewport.needsRender = true; setTimeout(keep, 200); }; keep();
+  }
+  markBefore() {
+    if (!this.model) return;
+    const d = this.tex.display; if (!this.compareRT || this.compareRT.width !== d.width) { this.compareRT?.dispose(); this.compareRT = this.gpu.rt(d.width, d.height); }
+    this.gpu.copy(d, this.compareRT); this.viewport.displayMat.uniforms.uCompare.value = this.compareRT.texture;
+    this.setCompare(0.5); toast('"Antes" marcado. Arraste a barra para comparar.');
+  }
+  setCompare(f) {
+    const vp = this.viewport; const pr = vp.renderer.getPixelRatio();
+    this.compareF = f; vp.displayMat.uniforms.uSplit.value = f == null ? -1 : (vp.r3d.x + vp.r3d.w * f) * pr; vp.needsRender = true; this.ui.refreshCompare?.();
+  }
+  async batchExport() {
+    const files = await pickFile('.paintretro,.zip', true); if (!files || !files.length) return;
+    const fmt = 'png';
+    await this.runAutosave();
+    const out = {}; let i = 0;
+    for (const f of files) {
+      this.progress(`Exportando ${++i}/${files.length}: ${f.name}`, i / files.length);
+      try {
+        await loadProjectBlob(this, f);
+        const r = this.tex.retro; const size = r.enabled ? Math.min(r.res, this.tex.size) : this.tex.size;
+        const c = this.tex.renderOutput(size, r.enabled, r.enabled ? r.down : 1);
+        const b = await new Promise((res) => c.toBlob(res, 'image/png'));
+        out[`${this.S.name}.${fmt}`] = new Uint8Array(await b.arrayBuffer());
+      } catch (e) { console.error(e); toast(`Falhou: ${f.name}`, 'err'); }
+    }
+    const { zipSync } = await import('three/examples/jsm/libs/fflate.module.js');
+    download(new Blob([zipSync(out, { level: 0 })], { type: 'application/zip' }), 'texturas.zip');
+    this.progress('Voltando ao projeto…', 0.95);
+    const meta = await findAutosave(); if (meta) await recoverAutosave(this, meta).catch(() => {});
+    this.progress(null); toast(`${Object.keys(out).length} texturas exportadas em texturas.zip`, 'ok');
   }
 
   async setupProject(model, size, defaultLayers) {
@@ -445,7 +502,8 @@ class App {
       const right = new THREE.Vector3().setFromMatrixColumn(vp.camera.matrixWorld, 0);
       return { mode: '3d', camera: vp.camera, w: region.r.w, h: region.r.h, depthTex: vp.depthRT.depthTexture, sym: this.S.sym, restrict: this.S.restrict && this.anySelected(), right, hit: (x, gy) => vp.surfaceHit(x, region.r.h - gy) };
     }
-    return { mode: '2d', w: region.r.w, h: region.r.h, view2D: vp.view2DTransform(), sym: this.S.sym, restrict: this.S.restrict && this.anySelected() };
+    const v2 = vp.view2DTransform();
+    return { mode: '2d', w: region.r.w, h: region.r.h, view2D: v2, texel: v2.scale / this.tex.size, tile: !!this.model?.tile, sym: this.S.sym, restrict: this.S.restrict && this.anySelected() };
   }
 
   pressure(e) {
@@ -568,7 +626,7 @@ class App {
     const info = this.ensureStrokeTarget(); if (!info) return false;
     this.painter.setBrush(this.S.brush);
     const colorBrush = this.painter.isColorBrush;
-    this.tex.beginLiveStroke(this.jitterColor(this.S.color), erase, { useCol: colorBrush && !erase, tint: !!this.S.brush.tint, ...opts });
+    this.tex.beginLiveStroke(this.jitterColor(this.S.color), erase, { useCol: colorBrush && !erase, tint: !!this.S.brush.tint, hard: !!this.S.brush.pixel, ...opts });
     const pt = this.penInfo(e, { x: reg.x, y: reg.gy, p: this.pressure(e) });
     this.stroke = { reg, erase, moved: false, label: opts.label || (erase ? 'Borracha' : 'Pincelada') };
     this.stroking = true;
@@ -899,6 +957,7 @@ class App {
       if (this.painter.pending) { this.painter.flush(t.strokeRT, this.partsTex, this.maps, t.strokeColRT); t.dirty = true; }
       if (t.dirty) { t.composite(); this.viewport.needsRender = true; }
     }
+    if (this.compareF != null && this.viewport.r3d) { const pr = this.viewport.renderer.getPixelRatio(); const v = (this.viewport.r3d.x + this.viewport.r3d.w * this.compareF) * pr; if (this.viewport.displayMat.uniforms.uSplit.value !== v) this.setCompare(this.compareF); }
     if (this.viewport.needsRender) this.viewport.render();
     if (this.contextLost) return;
     if (this.ui.thumbsDirty && !this.stroking) { const now = performance.now(); if (!this._lt || now - this._lt > 250) { this._lt = now; this.ui.thumbsDirty = false; this.ui.refreshThumbs(); } }
